@@ -1,0 +1,1925 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>GeoParametric3D Workstation</title>
+  <style>
+    :root {
+      --ribbon-height: 140px;
+      --panel-top: calc(var(--ribbon-height) + 12px);
+      --panel-bottom: 36px;
+      --bg-canvas: #090d13;
+      --bg-panel: rgba(13, 17, 23, 0.90);
+      --border-panel: rgba(48, 54, 61, 0.8);
+      --bg-button: rgba(255, 255, 255, 0.08);
+      --bg-button-hover: rgba(255, 255, 255, 0.16);
+      --accent-color: #58a6ff;
+      --accent-highlight: #ff9900;
+      --text-main: #f0f4f8;
+      --text-muted: #8a9ba8;
+      --font-stack: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+    /* Combinatorial 8-Theme System */
+    body[data-theme="night_standard"] {
+      --bg-canvas: #090d13; --bg-panel: rgba(13, 17, 23, 0.90); --border-panel: rgba(48, 54, 61, 0.8); --text-main: #e2e8f0; --accent-color: #58a6ff;
+    }
+    body[data-theme="night_high_contrast"] {
+      --bg-canvas: #000000; --bg-panel: rgba(5, 5, 5, 0.98); --border-panel: #ffffff; --text-main: #ffffff; --accent-color: #00ffff;
+    }
+    body[data-theme="night_high_color"] {
+      --bg-canvas: #040814; --bg-panel: rgba(10, 20, 40, 0.95); --border-panel: #1d4ed8; --text-main: #00d2ff; --accent-color: #00d2ff;
+    }
+    body[data-theme="night_hc_high_color"] {
+      --bg-canvas: #000000; --bg-panel: rgba(0, 10, 26, 0.98); --border-panel: #00f0ff; --text-main: #00ffff; --accent-color: #ff0055;
+    }
+    body[data-theme="day_standard"] {
+      --bg-canvas: #f6f8fa; --bg-panel: rgba(255, 255, 255, 0.92); --border-panel: rgba(209, 217, 224, 0.9); --text-main: #0f172a; --accent-color: #0969da;
+    }
+    body[data-theme="day_high_contrast"] {
+      --bg-canvas: #ffffff; --bg-panel: rgba(255, 255, 255, 0.98); --border-panel: #000000; --text-main: #000000; --accent-color: #0000ee;
+    }
+    body[data-theme="day_high_color"] {
+      --bg-canvas: #f0f4ff; --bg-panel: rgba(245, 248, 255, 0.96); --border-panel: #3b82f6; --text-main: #1e3a8a; --accent-color: #2563eb;
+    }
+    body[data-theme="day_hc_high_color"] {
+      --bg-canvas: #ffffff; --bg-panel: rgba(248, 250, 255, 1.0); --border-panel: #000000; --text-main: #0044ff; --accent-color: #ff2200;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; font-family: var(--font-stack); background: var(--bg-canvas); color: var(--text-main); }
+    #viewport-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+    canvas { width: 100%; height: 100%; display: block; }
+    
+    /* Glassmorphic 3-Row Ribbon Header */
+    #top-ribbon {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      z-index: 10;
+      background: var(--bg-panel);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border-panel);
+      padding: 6px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+      transition: transform 0.2s ease;
+    }
+    #top-ribbon.collapsed { transform: translateY(-100%); }
+    .ribbon-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: thin;
+    }
+    .tool-group {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(0, 0, 0, 0.15);
+      border-radius: 6px;
+      padding: 2px 4px;
+      border: 1px solid var(--border-panel);
+      gap: 2px;
+      position: relative;
+    }
+    .group-label {
+      font-size: 9px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-right: 4px;
+      font-weight: 600;
+      padding: 0 4px;
+    }
+    .tool-btn {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-button);
+      border: 1px solid transparent;
+      color: var(--text-main);
+      padding: 4px 6px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 10px;
+      min-width: 38px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .tool-btn:hover { background: var(--bg-button-hover); border-color: var(--border-panel); }
+    .tool-btn:active, .tool-btn.active { background: var(--accent-color); color: #fff; }
+    .tool-icon { width: 14px; height: 14px; margin-bottom: 2px; stroke-width: 2; }
+    
+    /* Sliding Side Drawers bounded by top clamping limit */
+    .side-drawer {
+      position: absolute;
+      top: var(--panel-top);
+      bottom: var(--panel-bottom);
+      width: 280px;
+      z-index: 5;
+      background: var(--bg-panel);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-panel);
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+      transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    #left-drawer { left: 12px; }
+    #left-drawer.collapsed { transform: translateX(-310px); }
+    #right-drawer {
+      right: 12px;
+      width: 330px;
+      bottom: 130px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: calc(100vh - var(--panel-top) - 140px);
+    }
+    #right-drawer.collapsed { transform: translateX(360px); }
+    .drawer-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid var(--border-panel); padding-bottom: 4px; color: var(--accent-color); }
+    .property-row { display: flex; justify-content: space-between; align-items: center; font-size: 11px; padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+    
+    /* Modular Action Pane Container */
+    #action-pane-container { background: rgba(0, 0, 0, 0.25); border: 1px solid var(--border-panel); border-radius: 6px; padding: 8px; }
+    .action-title { font-size: 11px; font-weight: bold; margin-bottom: 6px; color: var(--accent-color); }
+    .pane-placeholder { font-size: 11px; color: var(--text-muted); text-align: center; padding: 6px 0; }
+    .form-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 11px; }
+    .form-row input { background: var(--bg-button); border: 1px solid var(--border-panel); color: var(--text-main); border-radius: 3px; padding: 2px 4px; width: 90px; font-size: 11px; text-align: right; }
+    .action-button-row { display: flex; gap: 6px; margin-top: 6px; }
+    .btn-action-commit { flex: 1; background: var(--accent-color); color: #fff; border: none; border-radius: 4px; padding: 5px; cursor: pointer; font-size: 11px; font-weight: 600; }
+    .btn-action-cancel { flex: 1; background: var(--bg-button); color: var(--text-main); border: 1px solid var(--border-panel); border-radius: 4px; padding: 5px; cursor: pointer; font-size: 11px; }
+
+    /* Editable Property Inspector */
+    .prop-input { background: transparent; border: 1px solid transparent; color: var(--text-main); text-align: right; font-size: 11px; width: 110px; }
+    .prop-input:focus { border-color: var(--accent-color); background: var(--bg-button); outline: none; }
+
+    /* System Diagnostics Telemetry Panel */
+    #telemetry-panel {
+      position: absolute;
+      bottom: 38px;
+      right: 12px;
+      width: 330px;
+      background: var(--bg-panel);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border-panel);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 10px;
+      font-family: monospace;
+      z-index: 6;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .telemetry-row { display: flex; justify-content: space-between; align-items: center; }
+    .progress-bar-container { width: 100%; height: 4px; background: rgba(255,255,255,0.1); border-radius: 2px; overflow: hidden; margin-top: 2px; }
+    .progress-bar-fill { height: 100%; width: 100%; background: var(--accent-color); transition: width 0.3s; }
+    
+    /* Bottom Metrology HUD Bar */
+    #metrology-hud {
+      position: absolute;
+      bottom: 8px;
+      left: 12px;
+      right: 12px;
+      height: 24px;
+      z-index: 5;
+      background: var(--bg-panel);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border-panel);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-size: 11px;
+      font-family: monospace;
+    }
+    .badge { padding: 2px 6px; border-radius: 3px; font-size: 10px; font-weight: 600; }
+    .badge-connected { background: #10b981; color: #fff; }
+    .badge-disconnected { background: #ef4444; color: #fff; }
+
+    /* CAD file upload/import panel */
+    .upload-panel-backdrop[hidden], #gp3d-upload-panel[hidden], #gp3d-export-panel[hidden] { display: none !important; }
+    .upload-panel-backdrop { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(0,0,0,.64); backdrop-filter: blur(5px); }
+    .upload-panel { width: min(540px, calc(100vw - 30px)); background: var(--bg-panel); color: var(--text-main); border: 1px solid var(--border-panel); border-radius: 12px; box-shadow: 0 24px 80px rgba(0,0,0,.55); padding: 18px; }
+    .upload-panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .upload-panel-header h2 { font-size: 16px; color: var(--accent-color); margin-bottom: 5px; }
+    .upload-panel-header p, .upload-supported { color: var(--text-muted); font-size: 11px; line-height: 1.5; }
+    .upload-close { border: 0; color: var(--text-main); background: transparent; font-size: 26px; line-height: 1; cursor: pointer; }
+    .upload-dropzone { min-height: 168px; border: 1px dashed var(--accent-color); border-radius: 9px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; text-align: center; padding: 18px; background: rgba(88,166,255,.05); cursor: pointer; }
+    .upload-dropzone.drag-over { background: rgba(88,166,255,.17); border-style: solid; }
+    .upload-dropzone strong { max-width: 100%; overflow-wrap: anywhere; font-size: 12px; }
+    .upload-dropzone span { font-size: 11px; color: var(--text-muted); }
+    .upload-drop-icon { font-size: 25px !important; color: var(--accent-color) !important; }
+    .upload-supported { margin-top: 10px; }
+    .upload-status { margin-top: 14px; min-height: 34px; padding: 8px 10px; border-radius: 5px; background: rgba(255,255,255,.04); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+    .upload-status.error { color: #ff8787; background: rgba(239,68,68,.10); }
+    .upload-status.success { color: #5ee6ad; background: rgba(16,185,129,.10); }
+    .upload-status.working { color: #facc15; }
+    .upload-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .upload-primary, .upload-secondary { border-radius: 5px; padding: 8px 13px; border: 1px solid var(--border-panel); font-size: 11px; cursor: pointer; }
+    .upload-primary { background: var(--accent-color); color: white; border-color: transparent; font-weight: 700; }
+    .upload-primary:disabled { opacity: .45; cursor: not-allowed; }
+    .upload-secondary { background: var(--bg-button); color: var(--text-main); }
+
+    /* Preferences Modal */
+    #preferences-modal {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 380px;
+      background: var(--bg-panel);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border-panel);
+      border-radius: 8px;
+      padding: 16px;
+      z-index: 100;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+      display: none;
+    }
+    #preferences-modal.active { display: block; }
+    .modal-header { font-size: 14px; font-weight: bold; margin-bottom: 12px; border-bottom: 1px solid var(--border-panel); padding-bottom: 6px; display: flex; justify-content: space-between; }
+    .modal-close { cursor: pointer; color: var(--text-muted); }
+  </style>
+  <script src="https://unpkg.com/lucide@0.344.0/dist/umd/lucide.js"></script>
+</head>
+<body data-theme="night_standard">
+  <div id="viewport-container"></div>
+  
+  <!-- Top 3-Row Glassmorphic Ribbon Toolbar -->
+  <div id="top-ribbon"></div>
+  
+  <!-- Left Assembly Tree Drawer -->
+  <div id="left-drawer" class="side-drawer">
+    <div class="drawer-title">Feature History & DAG</div>
+    <div id="tree-content" style="overflow-y: auto; flex: 1;">
+      <div class="property-row"><span>1-Foot Reference Block</span><span style="color: var(--accent-color);">Active</span></div>
+      <div class="property-row"><span>Shape Type</span><span>B-Rep Solid</span></div>
+      <div class="property-row"><span>Schema Version</span><span>0x00000008</span></div>
+      <div class="property-row"><span>Interleaved Stride</span><span>32 Bytes</span></div>
+      <div class="property-row"><span>Selection Mode</span><span id="tree-sel-mode">PART</span></div>
+      <div class="property-row"><span>Shading Pipeline</span><span id="tree-shading-mode" style="color: var(--accent-color);">Flat Lines</span></div>
+      <div class="property-row"><span>CSnap Status</span><span id="tree-csnap-mode" style="color:#10b981;">Active (Vertex/Edge/Face)</span></div>
+    </div>
+  </div>
+
+  <!-- Right Action Pane & Metrology Properties Drawer -->
+  <div id="right-drawer" class="side-drawer">
+    <div class="drawer-title">Contextual Action Pane</div>
+    <div id="action-pane-container"><div class="pane-placeholder">No Active Tool Operation</div></div>
+    
+    <div class="drawer-title" style="margin-top: 4px;">Properties</div>
+    <div id="props-content" style="overflow-y: auto; max-height: calc(100% - 150px); flex: 1; padding-right: 4px;"></div>
+  </div>
+
+  <!-- Viridian Spherical Arcball Trackball Gizmo Widget (Top-Right Docked) -->
+  <canvas id="trackball-canvas" width="130" height="130" style="position: absolute; top: var(--panel-top); right: calc(330px + 24px); width: 130px; height: 130px; z-index: 15; cursor: pointer;"></canvas>
+
+  <!-- System Diagnostics Telemetry Panel (Bottom Right) -->
+  <div id="telemetry-panel">
+    <div class="telemetry-row"><span>Frame Time:</span><span id="telem-frametime">16.6 ms</span></div>
+    <div class="telemetry-row"><span>WS Latency (RTT):</span><span id="telem-latency">2.4 ms</span></div>
+    <div class="telemetry-row"><span>Backpressure Queue:</span><span id="telem-bp">0 / 2 frames</span></div>
+    <div class="telemetry-row"><span>VBO Allocation:</span><span id="telem-vbo">768 Bytes</span></div>
+    <div class="progress-bar-container"><div class="progress-bar-fill" id="telem-progress" style="width: 100%;"></div></div>
+  </div>
+
+  <!-- Bottom Metrology HUD -->
+  <div id="metrology-hud">
+    <div>Dimensions: <span id="hud-dim">12.000 × 12.000 × 12.000 in (1.000 × 1.000 × 1.000 ft) [304.8 × 304.8 × 304.8 mm]</span></div>
+    <div>
+      <span>Vertices: <span id="vtx-stat">24</span></span> | 
+      <span>FPS: <span id="fps-stat">60</span></span> | 
+      <span id="ws-badge" class="badge badge-disconnected">Disconnected</span>
+    </div>
+  </div>
+
+  <!-- Preferences Modal Dialog -->
+  <div id="preferences-modal">
+    <div class="modal-header">
+      <span>Preferences & Theme Matrix</span>
+      <span class="modal-close" id="modal-close-btn">&times;</span>
+    </div>
+    <div class="form-row" style="margin-bottom: 8px;">
+      <label>Combinatorial Theme</label>
+      <select id="modal-theme-select" style="background: var(--bg-button); color: var(--text-main); border: 1px solid var(--border-panel); border-radius: 4px; padding: 4px; font-size: 11px;">
+        <option value="night_standard">Night Standard</option>
+        <option value="night_high_contrast">Night High Contrast</option>
+        <option value="night_high_color">Night High Color</option>
+        <option value="night_hc_high_color">Night HC High Color</option>
+        <option value="day_standard">Day Standard</option>
+        <option value="day_high_contrast">Day High Contrast</option>
+        <option value="day_high_color">Day High Color</option>
+        <option value="day_hc_high_color">Day HC High Color</option>
+      </select>
+    </div>
+    <div class="form-row" style="margin-bottom: 8px;">
+      <label>Icon Library</label>
+      <select style="background: var(--bg-button); color: var(--text-main); border: 1px solid var(--border-panel); border-radius: 4px; padding: 4px; font-size: 11px;">
+        <option value="lucide">Lucide Technical (2.0px)</option>
+        <option value="feather">Feather Minimal (1.5px)</option>
+        <option value="solid">High-Visibility Solid</option>
+      </select>
+    </div>
+    <div class="form-row" style="margin-bottom: 8px;">
+      <label>Canonical Length Unit</label>
+      <select style="background: var(--bg-button); color: var(--text-main); border: 1px solid var(--border-panel); border-radius: 4px; padding: 4px; font-size: 11px;">
+        <option value="mm">Millimeters (mm)</option>
+        <option value="in">Inches (in)</option>
+      </select>
+    </div>
+    <div class="action-button-row" style="margin-top: 12px;">
+      <button class="btn-action-commit" id="modal-save-btn">Apply & Close</button>
+    </div>
+  </div>
+
+<script type="module">
+    import { Matrix4 } from './js/matrix.js';
+    import { StreamParser } from './js/stream_parser.js';
+    import { InputController } from './js/input_controller.js';
+    import { ToolbarUI } from './js/toolbar_ui.js';
+    import { ActionPaneUI } from './js/action_pane_ui.js';
+    import { SnapOverlay2D } from './js/snap_overlay.js';
+    import { TrackballGizmo } from './js/trackball_gizmo.js';
+    import { GeometryExporter } from './js/geometry_exporter.js';
+    import { AssemblyTreeUI } from './js/assembly_tree.js';
+    import { PropertiesUI } from './js/properties_ui.js';
+    import { UploadPanel } from './js/upload_panel.js';
+    import { saveOrExportModel } from './js/file_io.js';
+    import { TruckCADUI } from './js/truckcad_ui.js';
+
+    const container = document.getElementById('viewport-container');
+    const wsBadge = document.getElementById('ws-badge');
+    const vtxStat = document.getElementById('vtx-stat');
+    const fpsStat = document.getElementById('fps-stat');
+    const hudDim = document.getElementById('hud-dim');
+    const treeSelMode = document.getElementById('tree-sel-mode');
+    const treeCSnapMode = document.getElementById('tree-csnap-mode');
+    const treeShadingMode = document.getElementById('tree-shading-mode');
+    const telemFrameTime = document.getElementById('telem-frametime');
+    const telemLatency = document.getElementById('telem-latency');
+    const telemBp = document.getElementById('telem-bp');
+    const telemVbo = document.getElementById('telem-vbo');
+
+    // Preferences Modal Elements
+    const prefModal = document.getElementById('preferences-modal');
+    const modalClose = document.getElementById('modal-close-btn');
+    const modalSave = document.getElementById('modal-save-btn');
+    const modalThemeSelect = document.getElementById('modal-theme-select');
+
+    // Subpath resolution
+    const basePath = window.location.pathname.endsWith('/') 
+      ? window.location.pathname.slice(0, -1) 
+      : window.location.pathname.replace(/\/index\.html$/, '');
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsEndpoint = `${wsProtocol}//${window.location.host}${basePath}/ws/geometry`;
+
+    // Canvas WebGL initialization
+    const canvas = document.createElement('canvas');
+    canvas.style.position = 'absolute';
+    canvas.style.top = '0';
+    canvas.style.left = '0';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.zIndex = '1';
+    container.appendChild(canvas);
+
+    // 2D Snap Overlay Canvas Layer
+    const overlayCanvas = document.createElement('canvas');
+    overlayCanvas.id = 'snap-overlay-canvas';
+    overlayCanvas.style.position = 'absolute';
+    overlayCanvas.style.top = '0';
+    overlayCanvas.style.left = '0';
+    overlayCanvas.style.width = '100%';
+    overlayCanvas.style.height = '100%';
+    overlayCanvas.style.pointerEvents = 'none';
+    overlayCanvas.style.zIndex = '2';
+    container.appendChild(overlayCanvas);
+
+    const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+    if (!gl) {
+      throw new Error('GeoParametric3D: WebGL context initialization failed.');
+    }
+
+    const uintIndexExtension = gl.getExtension('OES_element_index_uint');
+    if (!uintIndexExtension) {
+      console.error('GeoParametric3D: OES_element_index_uint unavailable; 32-bit indexed geometry cannot be drawn.');
+    }
+
+    // Shading Modes: 0 = FLAT_LINES (Default), 1 = SHADED, 2 = WIREFRAME
+    const ShadingMode = {
+      FLAT_LINES: 0,
+      SHADED: 1,
+      WIREFRAME: 2
+    };
+    let currentShadingMode = ShadingMode.FLAT_LINES;
+
+    // Camera state
+    const viewMatrix = new Float32Array(16);
+    const projMatrix = new Float32Array(16);
+    const fov = (45 * Math.PI) / 180;
+
+    function updateMatrices(ctrl, spherical, target) {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      
+      const activeSpherical = spherical || (ctrl ? ctrl.spherical : null);
+      const activeTarget = target || (ctrl ? ctrl.target : null);
+      if (!activeSpherical || !activeTarget) return;
+
+      const sinPhi = Math.sin(activeSpherical.phi);
+      const eye = [
+        activeTarget[0] + activeSpherical.radius * sinPhi * Math.sin(activeSpherical.theta),
+        activeTarget[1] + activeSpherical.radius * Math.cos(activeSpherical.phi),
+        activeTarget[2] + activeSpherical.radius * sinPhi * Math.cos(activeSpherical.theta)
+      ];
+      Matrix4.lookAt(viewMatrix, eye, activeTarget, [0, 1, 0]);
+      
+      // Dynamic Far-Clipping Plane & Metric Depth Engine (>= 1,500 ft / 2,000,000 mm span)
+      const distTarget = Math.hypot(eye[0] - activeTarget[0], eye[1] - activeTarget[1], eye[2] - activeTarget[2]);
+      const zNear = Math.max(0.001, Math.min(100.0, distTarget / 1000.0));
+      const zFar = Math.max(2000000.0, distTarget * 20.0 + 50000.0);
+      Matrix4.perspective(projMatrix, fov, canvas.width / canvas.height, zNear, zFar);
+      
+      const controller = ctrl || inputCtrl;
+      if (controller) {
+        controller.setMatrices(viewMatrix, projMatrix);
+      }
+    }
+
+    // Dual-Pass & Multi-Mode Shaders for 32-byte interleaved VBO [Pos 3, Norm 3, UV 2]
+    const vsSource = `
+      attribute vec3 position;
+      attribute vec3 normal;
+      attribute vec2 uv;
+      uniform mat4 uProjection;
+      uniform mat4 uView;
+      varying vec3 vNormal;
+      varying vec2 vUv;
+      void main() {
+        vNormal = normal;
+        vUv = uv;
+        gl_Position = uProjection * uView * vec4(position, 1.0);
+      }
+    `;
+    const fsSource = `
+      precision mediump float;
+      varying vec3 vNormal;
+      varying vec2 vUv;
+      uniform vec3 uColor;
+      uniform vec3 uEdgeColor;
+      uniform vec3 uLightDir;
+      uniform int uShadingMode; // 0 = FLAT_LINES, 1 = SHADED, 2 = WIREFRAME
+      uniform float uOpacity;
+      void main() {
+        if (uShadingMode == 2) {
+          gl_FragColor = vec4(uEdgeColor, 1.0);
+          return;
+        }
+        vec3 norm = normalize(vNormal);
+        vec3 light = normalize(uLightDir);
+        float NdotL = max(dot(norm, light), 0.0);
+        float ambient = (uShadingMode == 0) ? 0.45 : 0.20;
+        vec3 diffuse = uColor * (ambient + (1.0 - ambient) * NdotL);
+        gl_FragColor = vec4(diffuse + vec3(vUv * 0.00005, 0.0), clamp(uOpacity, 0.05, 1.0));
+      }
+    `;
+
+    function createShader(gl, type, source) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, source);
+      gl.compileShader(s);
+      return s;
+    }
+
+    const program = gl.createProgram();
+    gl.attachShader(program, createShader(gl, gl.VERTEX_SHADER, vsSource));
+    gl.attachShader(program, createShader(gl, gl.FRAGMENT_SHADER, fsSource));
+    gl.linkProgram(program);
+    gl.useProgram(program);
+
+    const uProjLoc = gl.getUniformLocation(program, 'uProjection');
+    const uViewLoc = gl.getUniformLocation(program, 'uView');
+    const uColorLoc = gl.getUniformLocation(program, 'uColor');
+    const uEdgeColorLoc = gl.getUniformLocation(program, 'uEdgeColor');
+    const uLightDirLoc = gl.getUniformLocation(program, 'uLightDir');
+    const uShadingModeLoc = gl.getUniformLocation(program, 'uShadingMode');
+    const uOpacityLoc = gl.getUniformLocation(program, 'uOpacity');
+
+    // Edge wireframe program for clean lines pass in FLAT_LINES mode
+    const wireProgram = gl.createProgram();
+    const wireVs = createShader(gl, gl.VERTEX_SHADER, vsSource);
+    const wireFs = createShader(gl, gl.FRAGMENT_SHADER, `
+      precision mediump float;
+      uniform vec3 uWireColor;
+      void main() {
+        gl_FragColor = vec4(uWireColor, 1.0);
+      }
+    `);
+    gl.attachShader(wireProgram, wireVs);
+    gl.attachShader(wireProgram, wireFs);
+    gl.linkProgram(wireProgram);
+    const uWireProjLoc = gl.getUniformLocation(wireProgram, 'uProjection');
+    const uWireViewLoc = gl.getUniformLocation(wireProgram, 'uView');
+    const uWireColorLoc = gl.getUniformLocation(wireProgram, 'uWireColor');
+
+    // Render Registry: part_id -> Render Object
+    const renderParts = new Map();
+    let activePartId = 'part_001';
+    let selectedPartIds = new Set(['part_001']);
+    let isSelected = false;
+    let hasSelection = false;
+    let isHovered = false;
+    let hoveredPartId = null;
+    let currentSelFilter = 'PART';
+    let currentDocument = null;
+
+    function getActivePart() {
+      if (currentDocument && currentDocument.parts && currentDocument.parts[activePartId]) {
+        return currentDocument.parts[activePartId];
+      }
+      if (renderParts.has(activePartId)) {
+        return renderParts.get(activePartId);
+      }
+      return null;
+    }
+
+    function syncRenderRegistryFromDoc(doc, partsGeometry) {
+      if (!doc || !doc.parts) return;
+      currentDocument = doc;
+      const existingIds = new Set(Object.keys(doc.parts));
+
+      for (const [pid, rpart] of renderParts.entries()) {
+        if (!existingIds.has(pid)) {
+          if (rpart.vbo) gl.deleteBuffer(rpart.vbo);
+          if (rpart.ibo) gl.deleteBuffer(rpart.ibo);
+          if (rpart.wireIbo) gl.deleteBuffer(rpart.wireIbo);
+          renderParts.delete(pid);
+        }
+      }
+
+      for (const [pid, pdata] of Object.entries(doc.parts)) {
+        let rpart = renderParts.get(pid);
+        if (!rpart) {
+          rpart = {
+            partId: pid,
+            vbo: gl.createBuffer(),
+            ibo: gl.createBuffer(),
+            wireIbo: gl.createBuffer(),
+            vertexCount: 0,
+            indexCount: 0,
+            wireIndexCount: 0,
+            positions: null,
+            indices: null,
+            visible: pdata.visible !== false,
+            dimensions: pdata.dimensions_mm || [304.8, 304.8, 304.8],
+            position: pdata.position_mm || [0, 0, 0],
+            rotation: pdata.rotation_deg || [0, 0, 0],
+            scale: pdata.scale || [1, 1, 1],
+            material: pdata.material || 'Structural Steel',
+            density: pdata.density || 7.85,
+          };
+          renderParts.set(pid, rpart);
+        }
+
+        rpart.visible = pdata.visible !== false;
+        rpart.dimensions = pdata.dimensions_mm || rpart.dimensions;
+        rpart.position = pdata.position_mm || rpart.position;
+        rpart.rotation = pdata.rotation_deg || rpart.rotation;
+        rpart.scale = pdata.scale || rpart.scale;
+        rpart.material = pdata.material || rpart.material;
+        rpart.density = pdata.density || rpart.density;
+
+        if (partsGeometry && partsGeometry[pid]) {
+          const geom = partsGeometry[pid];
+          const vArray = new Float32Array(geom.vertices.flat ? geom.vertices.flat() : geom.vertices);
+          const iArray = new Uint32Array(geom.indices.flat ? geom.indices.flat() : geom.indices);
+          rpart.positions = vArray;
+          rpart.indices = iArray;
+          rpart.vertexCount = geom.vertex_count || Math.floor(vArray.length / 8);
+          rpart.indexCount = geom.index_count || iArray.length;
+
+          gl.bindBuffer(gl.ARRAY_BUFFER, rpart.vbo);
+          gl.bufferData(gl.ARRAY_BUFFER, vArray, gl.DYNAMIC_DRAW);
+
+          if (rpart.indexCount > 0) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.ibo);
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iArray, gl.DYNAMIC_DRAW);
+
+            // Build wireframe line index buffer (triangle edges v0-v1, v1-v2, v2-v0)
+            const wireIdx = new Uint32Array(rpart.indexCount * 2);
+            let wCount = 0;
+            for (let t = 0; t < rpart.indexCount; t += 3) {
+              wireIdx[wCount++] = iArray[t];
+              wireIdx[wCount++] = iArray[t + 1];
+              wireIdx[wCount++] = iArray[t + 1];
+              wireIdx[wCount++] = iArray[t + 2];
+              wireIdx[wCount++] = iArray[t + 2];
+              wireIdx[wCount++] = iArray[t];
+            }
+            rpart.wireIndexCount = wCount;
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.wireIbo);
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, wireIdx, gl.DYNAMIC_DRAW);
+          }
+        }
+      }
+
+      inputCtrl.setRenderParts(renderParts);
+      assemblyTree.syncDocument(doc);
+
+      if (!existingIds.has(activePartId)) {
+        activePartId = existingIds.size > 0 ? Array.from(existingIds)[0] : null;
+      }
+      if (activePartId && doc.parts[activePartId]) {
+        propertiesUI.setPart(doc.parts[activePartId]);
+        updateHUDMetrology(doc.parts[activePartId]);
+      }
+    }
+
+    function updateHUDMetrology(part) {
+      if (!hudDim || !part) return;
+      const dims = part.dimensions_mm || part.dimensions || [304.8, 304.8, 304.8];
+      const [dx, dy, dz] = dims;
+      hudDim.textContent = `${(dx/25.4).toFixed(3)} × ${(dy/25.4).toFixed(3)} × ${(dz/25.4).toFixed(3)} in [${dx.toFixed(1)} × ${dy.toFixed(1)} × ${dz.toFixed(1)} mm]`;
+    }
+
+    function setShadingPipeline(mode) {
+      currentShadingMode = mode;
+      const modeLabels = ['Flat Lines', 'Shaded', 'Wireframe'];
+      if (treeShadingMode) treeShadingMode.textContent = modeLabels[mode];
+      document.querySelectorAll('#btn-view-flatlines, #btn-view-shaded, #btn-view-wireframe').forEach((btn) => btn.classList.remove('active'));
+      const activeBtnId = mode === 0 ? 'btn-view-flatlines' : (mode === 1 ? 'btn-view-shaded' : 'btn-view-wireframe');
+      const btnEl = document.getElementById(activeBtnId);
+      if (btnEl) btnEl.classList.add('active');
+    }
+
+    // Assembly Tree & Properties Controllers
+    const assemblyTree = new AssemblyTreeUI('tree-content', {
+      onSelectionChange: (selectedIds) => {
+        selectedPartIds = new Set(selectedIds || []);
+        if (selectedIds.length > 0) {
+          activePartId = selectedIds[selectedIds.length - 1];
+          isSelected = true;
+          if (treeSelMode) treeSelMode.textContent = `PART (${selectedIds.length})`;
+          const part = getActivePart();
+          if (part) {
+            propertiesUI.setPart(part);
+            updateHUDMetrology(part);
+          }
+        } else {
+          activePartId = null;
+          isSelected = false;
+          if (treeSelMode) treeSelMode.textContent = 'PART';
+        }
+      },
+      onVisibilityToggle: (nodeId, isVis) => {
+        const rpart = renderParts.get(nodeId);
+        if (rpart) rpart.visible = isVis;
+      }
+    });
+
+    const propertiesUI = new PropertiesUI('props-content', {
+      onChange: async (state) => {
+        const targetPid = state.part_id || activePartId;
+        if (!targetPid) return;
+        const [dx, dy, dz] = state.dimensions || [304.8, 304.8, 304.8];
+        const [px, py, pz] = state.position || [0.0, 0.0, 0.0];
+        updateHUDMetrology({ dimensions: [dx, dy, dz] });
+
+        try {
+          const resp = await fetch(`${basePath}/api/toolbar/execute`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              command: 'PROPERTY_UPDATE',
+              params: {
+                part_id: targetPid,
+                pos_x: px, pos_y: py, pos_z: pz,
+                width_mm: dx, height_mm: dy, depth_mm: dz,
+                scale_x: state.scale ? state.scale[0] : 1.0,
+                scale_y: state.scale ? state.scale[1] : 1.0,
+                scale_z: state.scale ? state.scale[2] : 1.0,
+                rot_x: state.rotation ? state.rotation[0] : 0.0,
+                rot_y: state.rotation ? state.rotation[1] : 0.0,
+                rot_z: state.rotation ? state.rotation[2] : 0.0,
+                material: state.material,
+                density: state.density
+              }
+            })
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data && data.document) {
+              syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+            }
+          }
+        } catch (err) {
+          console.warn('[PropertiesUI] Failed to sync properties:', err);
+        }
+      }
+    });
+
+    // Action Pane Controller
+    const actionPane = new ActionPaneUI('action-pane-container');
+    actionPane.onParamChange = (key, val, allParams) => {
+      if (actionPane.activeTool) {
+        toolbarUI.executeAction(actionPane.activeTool, allParams);
+      }
+    };
+    actionPane.onExecute = (formData) => {
+      if (actionPane.activeTool) {
+        toolbarUI.executeAction(actionPane.activeTool, formData);
+        actionPane.unmount();
+      }
+    };
+
+    // Input Controller with Hierarchical Raycasting & CSnap
+    const mockCamera = { position: { x: 250, y: 250, z: 250, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }, lookAt: () => {} };
+    const inputCtrl = new InputController(canvas, mockCamera, {
+      onSelectionChange: (selectedList, hit, statePayload) => {
+        hasSelection = !!(selectedList && selectedList.length > 0);
+        isSelected = !!(hasSelection && selectedList.some((item) => item.type === 'part'));
+        if (hasSelection && hit && hit.entityId) {
+          activePartId = hit.entityId;
+          assemblyTree.setSelected(activePartId);
+          const part = getActivePart();
+          if (part) {
+            propertiesUI.setPart(part);
+            updateHUDMetrology(part);
+          }
+        } else if (!hasSelection) {
+          activePartId = null;
+          assemblyTree.setSelected(null);
+        }
+        if (hudDim) hudDim.style.color = hasSelection ? '#ff9900' : '#f0f4f8';
+        actionPane.onSelectionChanged(selectedList);
+        if (treeSelMode) {
+          treeSelMode.textContent = hasSelection ? `${currentSelFilter} (${selectedList.length})` : currentSelFilter;
+        }
+        if (basePath !== undefined) {
+          fetch(`${basePath}/api/selection/state`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(statePayload || { part_id: activePartId, sub_entity: null })
+          }).catch(() => {});
+        }
+      },
+      onHoverChange: (hit) => {
+        hoveredPartId = hit && hit.type === 'part' ? hit.entityId : null;
+        isHovered = !!hoveredPartId;
+      },
+      onViewChange: (ctrl, spherical, target) => {
+        updateMatrices(ctrl, spherical, target);
+      },
+      onFilterChange: (filter) => {
+        currentSelFilter = filter.toUpperCase();
+        if (treeSelMode) treeSelMode.textContent = currentSelFilter;
+        document.querySelectorAll('[id^="btn-sel-"]').forEach((button) => button.classList.remove('active'));
+        const buttonMap = { part: 'btn-sel-part', face: 'btn-sel-face', edge: 'btn-sel-edge', vertex: 'btn-sel-vertex' };
+        const activeButton = document.getElementById(buttonMap[filter]);
+        if (activeButton) activeButton.classList.add('active');
+      }
+    });
+
+    // Keyboard Delete Handler
+    window.addEventListener('keydown', async (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (activePartId) {
+          e.preventDefault();
+          const pidToDelete = activePartId;
+          try {
+            const resp = await fetch(`${basePath}/api/toolbar/execute`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                command: 'EDIT_DELETE',
+                params: { part_id: pidToDelete }
+              })
+            });
+            if (resp.ok) {
+              const data = await resp.json();
+              if (data && data.document) {
+                syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+              }
+            }
+          } catch (err) {
+            console.warn('[DeleteHandler] Error executing delete:', err);
+          }
+        }
+      }
+    });
+
+    // Initialize 2D HUD Snap Overlay Manager
+    const snapOverlay = new SnapOverlay2D(overlayCanvas, inputCtrl);
+
+    // Upload panel owns file selection, drag/drop, server ingestion and status reporting.
+    const uploadPanel = new UploadPanel({
+      basePath,
+      onImported: (data, mode) => {
+        inputCtrl.clearSelection();
+        syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+        const importedIds = Array.isArray(data.part_ids) && data.part_ids.length
+          ? data.part_ids
+          : (data.part_id ? [data.part_id] : []);
+        if (importedIds.length) {
+          selectedPartIds = new Set(importedIds);
+          activePartId = importedIds[importedIds.length - 1];
+          assemblyTree.setSelected(importedIds);
+          const part = getActivePart();
+          if (part) {
+            propertiesUI.setPart(part);
+            updateHUDMetrology(part);
+          }
+        }
+        hasSelection = false;
+        isSelected = false;
+        if (treeSelMode) treeSelMode.textContent = currentSelFilter;
+        if (typeof inputCtrl.zoomToFit === 'function') inputCtrl.zoomToFit(importedIds.length === 1 ? importedIds[0] : null);
+        console.info(`[${mode === 'open' ? 'Open' : 'Import'}] ${data.filename || `${importedIds.length} parts`}: ${data.vertex_count || 0} vertices`);
+      }
+    });
+
+    // TruckCAD can explicitly send a registered part or generated assembly into
+    // the existing authoritative GeoParametric3D document/viewport.
+    window.addEventListener('gp3d:document-imported', (event) => {
+      const data = event.detail || {};
+      if (!data.document || !data.parts_geometry) return;
+      inputCtrl.clearSelection();
+      syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+      const importedIds = Array.isArray(data.part_ids) && data.part_ids.length
+        ? data.part_ids
+        : (data.part_id ? [data.part_id] : []);
+      if (importedIds.length) {
+        selectedPartIds = new Set(importedIds);
+        activePartId = importedIds[importedIds.length - 1];
+        assemblyTree.setSelected(importedIds);
+        const part = getActivePart();
+        if (part) {
+          propertiesUI.setPart(part);
+          updateHUDMetrology(part);
+        }
+      }
+      hasSelection = false;
+      isSelected = false;
+      if (treeSelMode) treeSelMode.textContent = currentSelFilter;
+      if (typeof inputCtrl.zoomToFit === 'function') inputCtrl.zoomToFit(importedIds.length === 1 ? importedIds[0] : null);
+    });
+
+    // Initialize Viridian Spherical Arcball Gizmo Widget
+    const trackballCanvas = document.getElementById('trackball-canvas');
+    const trackballGizmo = new TrackballGizmo(trackballCanvas, (pole) => {
+      if (pole.name === 'TOP') inputCtrl.setStandardView('top');
+      else if (pole.name === 'FRT') inputCtrl.setStandardView('front');
+      else if (pole.name === 'RGT') inputCtrl.setStandardView('right');
+      else if (pole.name === 'BAK') { inputCtrl.spherical.theta = Math.PI; inputCtrl.spherical.phi = Math.PI / 2; inputCtrl.updateCamera(); }
+      else if (pole.name === 'LFT') { inputCtrl.spherical.theta = -Math.PI / 2; inputCtrl.spherical.phi = Math.PI / 2; inputCtrl.updateCamera(); }
+      else if (pole.name === 'BTM') { inputCtrl.spherical.theta = 0; inputCtrl.spherical.phi = Math.PI - 0.001; inputCtrl.updateCamera(); }
+    });
+
+    // Toolbar UI Controller
+    const toolbarUI = new ToolbarUI({
+      onActionExecuted: async (tool, data) => {
+        const cmd = tool.command || tool.id;
+        if (cmd === 'VIEW_ISOMETRIC') inputCtrl.setStandardView('iso');
+        else if (cmd === 'VIEW_TOP') inputCtrl.setStandardView('top');
+        else if (cmd === 'VIEW_FRONT') inputCtrl.setStandardView('front');
+        else if (cmd === 'VIEW_RIGHT') inputCtrl.setStandardView('right');
+        else if (cmd === 'VIEW_FIT') inputCtrl.zoomToFit();
+        else if (cmd === 'VIEW_ZOOM_IN') inputCtrl.zoomIn();
+        else if (cmd === 'VIEW_ZOOM_OUT') inputCtrl.zoomOut();
+        else if (cmd === 'SHADING_FLAT_LINES') setShadingPipeline(ShadingMode.FLAT_LINES);
+        else if (cmd === 'SHADING_SMOOTH') setShadingPipeline(ShadingMode.SHADED);
+        else if (cmd === 'SHADING_WIREFRAME') setShadingPipeline(ShadingMode.WIREFRAME);
+        else if (cmd === 'SYSTEM_PREFERENCES') prefModal.classList.add('active');
+        else if (cmd.startsWith('SELECTION_FILTER_')) {
+          currentSelFilter = cmd.replace('SELECTION_FILTER_', '');
+          inputCtrl.setFilter(currentSelFilter.toLowerCase());
+          inputCtrl.clearSelection();
+          document.querySelectorAll('[id^="btn-sel-"]').forEach((button) => button.classList.remove('active'));
+          const activeButton = document.getElementById(tool.id);
+          if (activeButton) activeButton.classList.add('active');
+          if (treeSelMode) treeSelMode.textContent = currentSelFilter;
+        }
+        else if (cmd === 'SNAP_TOGGLE') {
+          inputCtrl.csnapEnabled = !inputCtrl.csnapEnabled;
+          const snapButton = document.getElementById(tool.id);
+          if (snapButton) snapButton.classList.toggle('active', inputCtrl.csnapEnabled);
+          if (treeCSnapMode) {
+            treeCSnapMode.textContent = inputCtrl.csnapEnabled ? 'Active (Vertex/Edge/Face)' : 'Off (Part only)';
+            treeCSnapMode.style.color = inputCtrl.csnapEnabled ? '#10b981' : '#ef4444';
+          }
+          if (!inputCtrl.csnapEnabled) {
+            currentSelFilter = 'PART';
+            inputCtrl.setFilter('part');
+            document.querySelectorAll('[id^="btn-sel-"]').forEach((button) => button.classList.remove('active'));
+            const partButton = document.getElementById('btn-sel-part');
+            if (partButton) partButton.classList.add('active');
+            if (treeSelMode) treeSelMode.textContent = 'PART';
+          }
+        }
+        else if (cmd === 'FILE_OPEN') uploadPanel.open('open');
+        else if (cmd === 'FILE_IMPORT') uploadPanel.open('import');
+        else if (cmd === 'FILE_SAVE') {
+          const allParts = Array.from(renderParts.entries()).filter(([, part]) => part && part.positions && part.positions.length);
+          if (allParts.length) {
+            const vertexCount = allParts.reduce((sum, [, part]) => sum + Math.floor(part.positions.length / 8), 0);
+            const indexCount = allParts.reduce((sum, [, part]) => sum + (part.indices ? part.indices.length : 0), 0);
+            const allVertices = new Float32Array(vertexCount * 8);
+            const allIndices = new Uint32Array(indexCount);
+            let vertexOffset = 0;
+            let indexOffset = 0;
+            for (const [, part] of allParts) {
+              allVertices.set(part.positions, vertexOffset * 8);
+              if (part.indices && part.indices.length) {
+                for (let i = 0; i < part.indices.length; i++) allIndices[indexOffset + i] = part.indices[i] + vertexOffset;
+                indexOffset += part.indices.length;
+              }
+              vertexOffset += Math.floor(part.positions.length / 8);
+            }
+            const docName = (currentDocument && currentDocument.metadata && currentDocument.metadata.title) || 'GeoParametric3D_Document';
+            await GeometryExporter.exportFile('XBF', docName, allVertices, allIndices);
+          }
+        }
+        else if (cmd === 'FILE_EXPORT' || cmd.startsWith('EXPORT_') || cmd === 'CNC_GCODE_EXPORT') {
+          if (cmd === 'FILE_EXPORT' && data === null) {
+            actionPane.mountToolForm(tool);
+            return;
+          }
+          const scopeChoice = (data && data.scope ? String(data.scope).toLowerCase() : 'selected');
+          const targetIds = (scopeChoice === 'assembly')
+            ? Array.from(renderParts.keys()).filter((pid) => renderParts.get(pid)?.visible !== false)
+            : (selectedPartIds.size > 0 ? Array.from(selectedPartIds) : (activePartId ? [activePartId] : []));
+          const targetParts = targetIds.map((pid) => renderParts.get(pid)).filter((p) => p && p.positions && p.positions.length > 0);
+
+          if (targetParts.length > 0) {
+            let fmt = 'XBF';
+            if (cmd === 'CNC_GCODE_EXPORT') fmt = 'GCODE';
+            else if (data && data.format) fmt = String(data.format).toUpperCase();
+            else if (cmd.startsWith('EXPORT_')) fmt = cmd.replace('EXPORT_', '').toUpperCase() || 'XBF';
+            const singleName = targetIds.length === 1 && currentDocument?.parts?.[targetIds[0]]?.name;
+            const defaultName = singleName || (scopeChoice === 'assembly' ? 'Assembly_Main' : 'Selected_Assembly');
+            const name = (data && data.filename && String(data.filename).trim()) ? String(data.filename).trim() : defaultName;
+
+            try {
+              if (fmt === 'STEP' || fmt === 'STP') {
+                const jobId = `exp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                let expModal = document.getElementById('gp3d-export-panel');
+                if (!expModal) {
+                  expModal = document.createElement('div');
+                  expModal.id = 'gp3d-export-panel';
+                  expModal.className = 'upload-panel-backdrop';
+                  expModal.innerHTML = `
+                    <section class="upload-panel" role="dialog" aria-modal="true" aria-labelledby="gp3d-export-title">
+                      <header class="upload-panel-header">
+                        <div>
+                          <h2 id="gp3d-export-title">Exporting STEP</h2>
+                          <p id="gp3d-export-subtitle"></p>
+                        </div>
+                        <button type="button" class="upload-close" id="gp3d-export-close-x" aria-label="Close export progress">×</button>
+                      </header>
+                      <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted, #8a9ba8); margin-top:4px;">
+                        <span id="gp3d-export-stage">Preparing…</span>
+                        <span id="gp3d-export-pct">0%</span>
+                      </div>
+                      <div style="margin-top:6px; height:8px; width:100%; background:rgba(255,255,255,0.09); border-radius:4px; overflow:hidden;">
+                        <div id="gp3d-export-bar" style="height:100%; width:0%; background:var(--accent-color, #58a6ff); transition:width 0.2s ease;"></div>
+                      </div>
+                      <div id="gp3d-export-status" class="upload-status working" role="status" aria-live="polite">Starting STEP conversion…</div>
+                      <div id="gp3d-export-log" style="margin-top:6px; max-height:140px; overflow-y:auto; font-family:monospace; font-size:10px; line-height:1.45; color:var(--text-muted, #8a9ba8); background:rgba(0,0,0,0.22); border:1px solid rgba(255,255,255,0.08); border-radius:4px; padding:6px 8px;"></div>
+                      <div class="upload-actions">
+                        <button type="button" class="upload-primary" id="gp3d-export-close-btn">Hide</button>
+                      </div>
+                    </section>`;
+                  document.body.appendChild(expModal);
+                  const hideModal = () => {
+                    expModal.hidden = true;
+                    expModal.style.display = 'none';
+                  };
+                  expModal.querySelector('#gp3d-export-close-x').addEventListener('click', hideModal);
+                  expModal.querySelector('#gp3d-export-close-btn').addEventListener('click', hideModal);
+                  expModal.addEventListener('click', (e) => { if (e.target === expModal) hideModal(); });
+                  window.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape' && !expModal.hidden) hideModal();
+                  });
+                }
+
+                const expSubtitle = expModal.querySelector('#gp3d-export-subtitle');
+                const expStage = expModal.querySelector('#gp3d-export-stage');
+                const expPct = expModal.querySelector('#gp3d-export-pct');
+                const expBar = expModal.querySelector('#gp3d-export-bar');
+                const expStatus = expModal.querySelector('#gp3d-export-status');
+                const expLog = expModal.querySelector('#gp3d-export-log');
+                const expCloseBtn = expModal.querySelector('#gp3d-export-close-btn');
+                const seenLines = new Set();
+
+                const pushExpLog = (text) => {
+                  if (!text || seenLines.has(text)) return;
+                  seenLines.add(text);
+                  const div = document.createElement('div');
+                  const stamp = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                  div.textContent = `[${stamp}] ${text}`;
+                  expLog.appendChild(div);
+                  expLog.scrollTop = expLog.scrollHeight;
+                };
+                const setExpProgress = (pct, stageText, detailText, kind = 'working') => {
+                  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+                  expBar.style.width = `${clamped}%`;
+                  expPct.textContent = `${Math.round(clamped)}%`;
+                  if (stageText) expStage.textContent = stageText;
+                  const fullMsg = detailText ? `${stageText} — ${detailText}` : (stageText || '');
+                  expStatus.textContent = fullMsg;
+                  expStatus.className = `upload-status${kind ? ` ${kind}` : ''}`;
+                };
+
+                expLog.innerHTML = '';
+                expSubtitle.textContent = `${name}.step (${targetIds.length} part${targetIds.length === 1 ? '' : 's'})`;
+                expCloseBtn.textContent = 'Hide';
+                setExpProgress(2, 'Starting export', `Sending request for ${name}.step`, 'working');
+                pushExpLog(`Queued STEP export: ${name}.step (${targetIds.length} part${targetIds.length === 1 ? '' : 's'})`);
+                expModal.hidden = false;
+                expModal.style.display = 'flex';
+
+                try {
+                  const startResp = await fetch(`${basePath}/api/export/start`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      format: 'STEP',
+                      filename: name,
+                      scope: scopeChoice === 'assembly' ? 'assembly' : 'part',
+                      part_id: targetIds.length === 1 ? targetIds[0] : null,
+                      part_ids: targetIds,
+                      job_id: jobId
+                    })
+                  });
+                  if (!startResp.ok) {
+                    const errPayload = await startResp.json().catch(() => ({}));
+                    throw new Error(errPayload.error || `STEP export failed to start (HTTP ${startResp.status})`);
+                  }
+
+                  let jobResult = null;
+                  while (true) {
+                    try {
+                      const pr = await fetch(`${basePath}/api/jobs/${encodeURIComponent(jobId)}`);
+                      if (pr.ok) {
+                        const j = await pr.json();
+                        if (j && j.stage && j.stage !== 'Waiting') {
+                          setExpProgress(j.percent || 0, j.stage, j.detail || '', j.error ? 'error' : (j.done ? 'success' : 'working'));
+                          if (Array.isArray(j.history)) j.history.forEach(pushExpLog);
+                          if (j.done) {
+                            jobResult = j;
+                            break;
+                          }
+                        }
+                      }
+                    } catch (_) {}
+                    await new Promise((r) => setTimeout(r, 350));
+                  }
+
+                  if (!jobResult || jobResult.error || !jobResult.download_url) {
+                    throw new Error((jobResult && jobResult.error) || 'STEP export failed without producing a file');
+                  }
+
+                  const dlUrl = `${basePath}${jobResult.download_url}`;
+                  const dlName = jobResult.filename || `${name}.step`;
+                  const expectedBytes = Number(jobResult.file_size || 0);
+                  pushExpLog(`Streaming download: ${dlName} (${(expectedBytes / 1048576).toFixed(2)} MB)`);
+                  setExpProgress(0, 'Downloading STEP', `0.00 / ${(expectedBytes / 1048576).toFixed(2)} MB`, 'working');
+
+                  const dlResp = await fetch(dlUrl);
+                  if (!dlResp.ok) throw new Error(`Download failed (HTTP ${dlResp.status})`);
+
+                  let blob;
+                  if (dlResp.body && typeof dlResp.body.getReader === 'function') {
+                    const reader = dlResp.body.getReader();
+                    const chunks = [];
+                    let received = 0;
+                    const tStart = performance.now();
+                    while (true) {
+                      const { done, value } = await reader.read();
+                      if (done) break;
+                      chunks.push(value);
+                      received += value.byteLength;
+                      const pct = expectedBytes > 0 ? Math.min(100, (received / expectedBytes) * 100) : 50;
+                      const elapsed = Math.max(0.05, (performance.now() - tStart) / 1000);
+                      const mbps = (received / 1048576) / elapsed;
+                      setExpProgress(pct, 'Downloading STEP', `${(received / 1048576).toFixed(2)} / ${(expectedBytes / 1048576).toFixed(2)} MB (${mbps.toFixed(1)} MB/s)`, 'working');
+                    }
+                    blob = new Blob(chunks, { type: 'application/step' });
+                  } else {
+                    blob = await dlResp.blob();
+                  }
+
+                  const finalMB = (blob.size / 1048576).toFixed(2);
+                  pushExpLog(`Complete: ${dlName} (${finalMB} MB) saved`);
+                  setExpProgress(100, 'Complete', `${dlName} (${finalMB} MB) downloaded`, 'success');
+                  expCloseBtn.textContent = 'Done';
+                  await saveOrExportModel(dlName.replace(/\.step$/i, ''), 'STEP', blob, 'step');
+                } catch (stepErr) {
+                  pushExpLog(`ERROR: ${stepErr.message}`);
+                  setExpProgress(0, 'STEP export failed', stepErr.message, 'error');
+                  expCloseBtn.textContent = 'Close';
+                  console.error('[Export] STEP failed:', stepErr);
+                }
+              } else {
+                const totalV = targetParts.reduce((s, p) => s + Math.floor(p.positions.length / 8), 0);
+                const totalI = targetParts.reduce((s, p) => s + (p.indices ? p.indices.length : 0), 0);
+                const mergedV = new Float32Array(totalV * 8);
+                const mergedI = new Uint32Array(totalI);
+                let vOff = 0, iOff = 0;
+                for (const p of targetParts) {
+                  mergedV.set(p.positions, vOff * 8);
+                  if (p.indices && p.indices.length) {
+                    for (let i = 0; i < p.indices.length; i++) mergedI[iOff + i] = p.indices[i] + vOff;
+                    iOff += p.indices.length;
+                  }
+                  vOff += Math.floor(p.positions.length / 8);
+                }
+                await GeometryExporter.exportFile(fmt, name, mergedV, mergedI);
+              }
+            } catch (err) {
+              console.error('[Export] Failed:', err);
+              alert(err.message || `Export failed for format: ${fmt}`);
+            }
+          } else {
+            alert('No geometry is selected or visible to export.');
+          }
+        }
+        else if (data && data.document) {
+          if (cmd === 'FILE_NEW' || cmd === 'EDIT_UNDO' || cmd === 'EDIT_REDO') inputCtrl.clearSelection();
+          syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+          if (data.part_id) {
+            activePartId = data.part_id;
+            assemblyTree.setSelected(activePartId);
+            const part = getActivePart();
+            if (part) propertiesUI.setPart(part);
+          }
+        }
+        else if (cmd === 'VIEW_APPEARANCE') {
+          if (data === null) {
+            const p = activePartId && renderParts.get(activePartId);
+            actionPane.mountToolForm(tool, { opacity: p && p.opacity !== undefined ? p.opacity : 1.0 });
+            return;
+          }
+          const targetIds = selectedPartIds.size > 0 ? Array.from(selectedPartIds) : (activePartId ? [activePartId] : Array.from(renderParts.keys()));
+          const opVal = (data && data.opacity !== undefined) ? Math.max(0.05, Math.min(1.0, Number(data.opacity))) : 1.0;
+          let rgb = null;
+          if (data && data.color_hex && /^#[0-9a-fA-F]{6}$/.test(String(data.color_hex).trim())) {
+            const hex = String(data.color_hex).trim().slice(1);
+            rgb = [parseInt(hex.slice(0,2),16)/255, parseInt(hex.slice(2,4),16)/255, parseInt(hex.slice(4,6),16)/255];
+          }
+          targetIds.forEach((pid) => {
+            const rp = renderParts.get(pid);
+            if (rp) {
+              rp.opacity = opVal;
+              if (rgb) rp.customColor = rgb;
+            }
+          });
+        }
+        else if (cmd === 'MATERIAL_ASSIGN') {
+          if (data === null) {
+            actionPane.mountToolForm(tool);
+            return;
+          }
+          const matColors = {
+            'Structural Steel': [0.58, 0.62, 0.66],
+            'Aluminum': [0.78, 0.81, 0.84],
+            'Titanium': [0.54, 0.52, 0.50],
+            'Brass': [0.85, 0.68, 0.25],
+            'Delrin': [0.92, 0.92, 0.90]
+          };
+          const chosen = String((data && (data.material_name || data.material)) || '');
+          const hitKey = Object.keys(matColors).find((k) => chosen.includes(k));
+          const targetIds = selectedPartIds.size > 0 ? Array.from(selectedPartIds) : (activePartId ? [activePartId] : []);
+          if (hitKey) {
+            targetIds.forEach((pid) => {
+              const rp = renderParts.get(pid);
+              if (rp) rp.customColor = matColors[hitKey];
+            });
+          }
+          if (data && data.document) syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+        }
+        else if (cmd === 'INSPECT_VOLUME' || cmd === 'INSPECT_MASS') {
+          const targetIds = selectedPartIds.size > 0 ? Array.from(selectedPartIds) : (activePartId ? [activePartId] : []);
+          let totalVol = 0, totalMass = 0;
+          targetIds.forEach((pid) => {
+            const docPart = currentDocument && currentDocument.parts && currentDocument.parts[pid];
+            if (docPart) {
+              const v = Number(docPart.volume_cm3 || 0);
+              const d = Number((data && data.material_density_g_cm3) || docPart.density_g_cm3 || 7.85);
+              totalVol += v;
+              totalMass += v * d;
+            }
+          });
+          if (actionPane && actionPane.container) {
+            actionPane.container.innerHTML = `<div class="action-form"><div class="action-title">${cmd === 'INSPECT_VOLUME' ? 'Volume' : 'Mass'} Report</div><div class="form-row"><span>Parts</span><strong>${targetIds.length}</strong></div><div class="form-row"><span>Volume</span><strong>${totalVol.toFixed(2)} cm3 (${(totalVol * 0.0610237).toFixed(2)} in3)</strong></div><div class="form-row"><span>Mass</span><strong>${totalMass.toFixed(2)} g (${(totalMass / 1000).toFixed(3)} kg)</strong></div></div>`;
+          }
+        }
+        else if (cmd === 'COLLAB_SHARE') {
+          const url = window.location.href;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).catch(() => {});
+          }
+          if (actionPane && actionPane.container) {
+            actionPane.container.innerHTML = `<div class="action-form"><div class="action-title">Share Link</div><div class="form-row" style="font-size:11px;word-break:break-all;">${url}</div><div class="form-row" style="color:var(--text-muted);font-size:11px;">Link copied to clipboard.</div></div>`;
+          }
+        }
+                else if (cmd.startsWith('SKETCH_')) {
+          const map = {
+            'SKETCH_NEW': 'LINE',
+            'SKETCH_LINE': 'LINE',
+            'SKETCH_RECTANGLE': 'RECT',
+            'SKETCH_CIRCLE': 'CIRCLE',
+            'SKETCH_POLYLINE': 'POLYLINE',
+            'SKETCH_POLYGON_DRAFT': 'POLYLINE',
+            'SKETCH_ARC': 'ARC',
+            'SKETCH_ELLIPSE': 'CIRCLE',
+          };
+          _setDraftTool(map[cmd] || 'LINE');
+        }
+        else if (cmd === 'SYSTEM_HELP') {
+          let hm = document.getElementById('gp3d-help-panel');
+          if (!hm) {
+            hm = document.createElement('div');
+            hm.id = 'gp3d-help-panel';
+            hm.className = 'upload-panel-backdrop';
+            hm.innerHTML = `<section class="upload-panel" role="dialog" aria-modal="true"><header class="upload-panel-header"><div><h2>GeoParametric3D Controls</h2><p>Navigation, selection &amp; hotkeys</p></div><button type="button" class="upload-close" id="gp3d-help-close-x">×</button></header><div style="font-size:12px;line-height:1.7;"><div><strong>Left-Drag:</strong> Orbit camera</div><div><strong>Right / Middle-Drag:</strong> Screen-space pan</div><div><strong>Double-Click / Alt+Click:</strong> Set orbit pivot on point</div><div><strong>Shift + Arrows:</strong> Orbit step</div><div><strong>Ctrl + Arrows:</strong> Screen-space pan step</div><div><strong>Scroll Wheel:</strong> Proportional zoom</div><div><strong>R / F:</strong> Isometric reset / Zoom to fit</div><div><strong>1 / 2 / 3 / 4:</strong> Pick Part / Face / Edge / Vertex</div><div><strong>Ctrl+Click / Shift+Arrows in DAG:</strong> Multi-part select</div><div><strong>Ctrl+Z / Ctrl+Y:</strong> Undo / Redo</div></div><div class="upload-actions"><button type="button" class="upload-primary" id="gp3d-help-close-btn">Close</button></div></section>`;
+            document.body.appendChild(hm);
+            const closeHelp = () => { hm.hidden = true; hm.style.display = 'none'; };
+            hm.querySelector('#gp3d-help-close-x').addEventListener('click', closeHelp);
+            hm.querySelector('#gp3d-help-close-btn').addEventListener('click', closeHelp);
+            hm.addEventListener('click', (e) => { if (e.target === hm) closeHelp(); });
+            window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !hm.hidden) closeHelp(); });
+          }
+          hm.hidden = false;
+          hm.style.display = 'flex';
+        }
+        else {
+          actionPane.mountToolForm(tool);
+        }
+      }
+    });
+
+
+    // ------------------------------------------------------------------
+    // Interactive Draft Sketch Overlay & Rubber-Band Box Select
+    // ------------------------------------------------------------------
+    const sketchCanvas = document.createElement('canvas');
+    sketchCanvas.id = 'gp3d-overlay-canvas';
+    sketchCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:25;';
+    canvas.parentElement.style.position = canvas.parentElement.style.position || 'relative';
+    canvas.parentElement.appendChild(sketchCanvas);
+
+    const sketchHud = document.createElement('div');
+    sketchHud.id = 'gp3d-sketch-hud';
+    sketchHud.style.cssText = 'position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:40;display:none;align-items:center;gap:10px;padding:6px 12px;border-radius:8px;background:rgba(13,17,23,0.92);border:1px solid #38bdf8;color:#e6edf3;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);';
+    sketchHud.innerHTML = `<span id="gp3d-sketch-label">Sketch Active</span><button type="button" id="gp3d-sketch-default-xy" style="display:none;background:transparent;border:1px solid #38bdf8;color:#38bdf8;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;">Use Front XY</button><button type="button" id="gp3d-sketch-clear" style="background:transparent;border:1px solid rgba(255,255,255,0.2);color:#e6edf3;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;">Clear</button><button type="button" id="gp3d-sketch-exit" style="background:#0ea5e9;border:0;color:#fff;border-radius:4px;padding:2px 10px;cursor:pointer;font-size:11px;font-weight:600;">Finish Sketch</button>`;
+    canvas.parentElement.appendChild(sketchHud);
+
+    const draftState = {
+      active: false,
+      awaitingFace: false,
+      tool: null, // 'LINE' | 'RECT' | 'CIRCLE' | 'POLYLINE' | 'ARC' | null
+      plane: null, // { origin:[x,y,z], normal:[x,y,z], u:[x,y,z], v:[x,y,z], size:number, label:string }
+      shapes: [],  // shapes stored in 2D sketch-plane (u, v) coordinates
+      dragStart: null,
+      cursor: null,
+      polyPts: [],
+    };
+
+    function _buildPlaneBasis(origin, normal, label = 'Face Plane', size = 200) {
+      let nx = Number(normal[0]) || 0, ny = Number(normal[1]) || 0, nz = Number(normal[2]) || 0;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      const ref = Math.abs(nx) < 0.85 ? [1, 0, 0] : [0, 1, 0];
+      let ux = ny * ref[2] - nz * ref[1];
+      let uy = nz * ref[0] - nx * ref[2];
+      let uz = nx * ref[1] - ny * ref[0];
+      const ul = Math.hypot(ux, uy, uz) || 1;
+      ux /= ul; uy /= ul; uz /= ul;
+      const vx = ny * uz - nz * uy;
+      const vy = nz * ux - nx * uz;
+      const vz = nx * uy - ny * ux;
+      return { origin: [Number(origin[0])||0, Number(origin[1])||0, Number(origin[2])||0], normal: [nx, ny, nz], u: [ux, uy, uz], v: [vx, vy, vz], size, label };
+    }
+
+    function _planeToWorld(pl, uCoord, vCoord) {
+      return [
+        pl.origin[0] + pl.u[0] * uCoord + pl.v[0] * vCoord,
+        pl.origin[1] + pl.u[1] * uCoord + pl.v[1] * vCoord,
+        pl.origin[2] + pl.u[2] * uCoord + pl.v[2] * vCoord,
+      ];
+    }
+
+    function _screenToPlaneUV(sx, sy) {
+      const pl = draftState.plane;
+      if (!pl) return [sx, sy];
+      const w = sketchCanvas.width || 1, h = sketchCanvas.height || 1;
+      const xNdc = (2.0 * sx) / w - 1.0;
+      const yNdc = -(2.0 * sy) / h + 1.0;
+      const pv = _mulMat4(projMatrix, viewMatrix);
+      // Invert 4x4 pv using helper inside inputCtrl if available, else fallback inline
+      const inv = new Float32Array(16);
+      const m = pv;
+      const b00=m[0]*m[5]-m[1]*m[4], b01=m[0]*m[6]-m[2]*m[4], b02=m[0]*m[7]-m[3]*m[4];
+      const b03=m[1]*m[6]-m[2]*m[5], b04=m[1]*m[7]-m[3]*m[5], b05=m[2]*m[7]-m[3]*m[6];
+      const b06=m[8]*m[13]-m[9]*m[12], b07=m[8]*m[14]-m[10]*m[12], b08=m[8]*m[15]-m[11]*m[12];
+      const b09=m[9]*m[14]-m[10]*m[13], b10=m[9]*m[15]-m[11]*m[13], b11=m[10]*m[15]-m[11]*m[14];
+      let det = b00*b11 - b01*b10 + b02*b09 + b03*b08 - b04*b07 + b05*b06;
+      if (!det) return [0, 0];
+      det = 1.0 / det;
+      inv[0]=(m[5]*b11-m[6]*b10+m[7]*b09)*det; inv[1]=(m[2]*b10-m[1]*b11-m[3]*b09)*det;
+      inv[2]=(m[13]*b05-m[14]*b04+m[15]*b03)*det; inv[3]=(m[10]*b04-m[9]*b05-m[11]*b03)*det;
+      inv[4]=(m[6]*b08-m[4]*b11-m[7]*b07)*det; inv[5]=(m[0]*b11-m[2]*b08+m[3]*b07)*det;
+      inv[6]=(m[14]*b01-m[12]*b05-m[15]*b02)*det; inv[7]=(m[8]*b05-m[10]*b01+m[11]*b02)*det;
+      inv[8]=(m[4]*b10-m[5]*b08+m[7]*b06)*det; inv[9]=(m[1]*b08-m[0]*b10-m[3]*b06)*det;
+      inv[10]=(m[12]*b04-m[13]*b02+m[15]*b00)*det; inv[11]=(m[9]*b02-m[8]*b04-m[11]*b00)*det;
+      inv[12]=(m[5]*b07-m[4]*b09-m[6]*b06)*det; inv[13]=(m[0]*b09-m[1]*b07+m[2]*b06)*det;
+      inv[14]=(m[13]*b01-m[12]*b03-m[14]*b00)*det; inv[15]=(m[8]*b03-m[9]*b01+m[10]*b00)*det;
+      const unproj = (z) => {
+        const rx = inv[0]*xNdc + inv[4]*yNdc + inv[8]*z + inv[12];
+        const ry = inv[1]*xNdc + inv[5]*yNdc + inv[9]*z + inv[13];
+        const rz = inv[2]*xNdc + inv[6]*yNdc + inv[10]*z + inv[14];
+        const rw = inv[3]*xNdc + inv[7]*yNdc + inv[11]*z + inv[15];
+        return [rx/rw, ry/rw, rz/rw];
+      };
+      const p0 = unproj(0), p1 = unproj(1);
+      const dx = p1[0]-p0[0], dy = p1[1]-p0[1], dz = p1[2]-p0[2];
+      const denom = pl.normal[0]*dx + pl.normal[1]*dy + pl.normal[2]*dz;
+      if (Math.abs(denom) < 1e-6) return [0, 0];
+      const t = ((pl.origin[0]-p0[0])*pl.normal[0] + (pl.origin[1]-p0[1])*pl.normal[1] + (pl.origin[2]-p0[2])*pl.normal[2]) / denom;
+      const hit = [p0[0]+dx*t - pl.origin[0], p0[1]+dy*t - pl.origin[1], p0[2]+dz*t - pl.origin[2]];
+      return [
+        hit[0]*pl.u[0] + hit[1]*pl.u[1] + hit[2]*pl.u[2],
+        hit[0]*pl.v[0] + hit[1]*pl.v[1] + hit[2]*pl.v[2],
+      ];
+    }
+    const boxSelect = { active: false, x0: 0, y0: 0, x1: 0, y1: 0 };
+
+    function _syncOverlaySize() {
+      const r = canvas.getBoundingClientRect();
+      if (sketchCanvas.width !== Math.round(r.width) || sketchCanvas.height !== Math.round(r.height)) {
+        sketchCanvas.width = Math.max(1, Math.round(r.width));
+        sketchCanvas.height = Math.max(1, Math.round(r.height));
+      }
+    }
+
+    function _renderOverlay() {
+      _syncOverlaySize();
+      const ctx = sketchCanvas.getContext('2d');
+      const w = sketchCanvas.width, h = sketchCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      if (draftState.active && draftState.plane) {
+        const pl = draftState.plane;
+        const pv = _mulMat4(projMatrix, viewMatrix);
+        const half = pl.size || 200;
+        const proj = (u, v) => _projectPointToScreen(_planeToWorld(pl, u, v), pv, w, h);
+
+        // Draw translucent 3D face-attached sketch grid
+        ctx.save();
+        const c0 = proj(-half, -half), c1 = proj(half, -half), c2 = proj(half, half), c3 = proj(-half, half);
+        if (c0 && c1 && c2 && c3) {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.11)';
+          ctx.beginPath();
+          ctx.moveTo(c0[0], c0[1]); ctx.lineTo(c1[0], c1[1]); ctx.lineTo(c2[0], c2[1]); ctx.lineTo(c3[0], c3[1]);
+          ctx.closePath();
+          ctx.fill();
+          ctx.setLineDash([6, 4]);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.80)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+        ctx.lineWidth = 1;
+        const gStep = half / 4;
+        ctx.beginPath();
+        for (let i = -3; i <= 3; i++) {
+          const a = proj(i * gStep, -half), b = proj(i * gStep, half);
+          if (a && b) { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+          const c = proj(-half, i * gStep), d = proj(half, i * gStep);
+          if (c && d) { ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); }
+        }
+        ctx.stroke();
+        // Plane origin crosshair
+        const oPt = proj(0, 0), uTip = proj(gStep, 0), vTip = proj(0, gStep);
+        if (oPt && uTip) { ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(oPt[0], oPt[1]); ctx.lineTo(uTip[0], uTip[1]); ctx.stroke(); }
+        if (oPt && vTip) { ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(oPt[0], oPt[1]); ctx.lineTo(vTip[0], vTip[1]); ctx.stroke(); }
+        ctx.restore();
+
+        // Draw committed sketch shapes in 3D face space
+        const drawShapeUV = (s, color, dashed) => {
+          ctx.save();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2;
+          if (dashed) ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          if (s.kind === 'LINE') {
+            const p0 = proj(s.u0, s.v0), p1 = proj(s.u1, s.v1);
+            if (p0 && p1) { ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); }
+          } else if (s.kind === 'RECT') {
+            const pts = [proj(s.u0, s.v0), proj(s.u1, s.v0), proj(s.u1, s.v1), proj(s.u0, s.v1)];
+            if (pts.every(Boolean)) {
+              ctx.moveTo(pts[0][0], pts[0][1]);
+              for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+              ctx.closePath();
+            }
+          } else if (s.kind === 'CIRCLE' || s.kind === 'ARC') {
+            const rad = Math.hypot(s.u1 - s.u0, s.v1 - s.v0);
+            const maxA = s.kind === 'ARC' ? Math.PI : Math.PI * 2;
+            const segs = 36;
+            for (let i = 0; i <= segs; i++) {
+              const ang = (i / segs) * maxA;
+              const p = proj(s.u0 + rad * Math.cos(ang), s.v0 + rad * Math.sin(ang));
+              if (!p) continue;
+              if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+            }
+          } else if (s.kind === 'POLYLINE' && s.pts && s.pts.length > 1) {
+            s.pts.forEach((uv, i) => {
+              const p = proj(uv[0], uv[1]);
+              if (!p) return;
+              if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+            });
+          }
+          ctx.stroke();
+          ctx.restore();
+        };
+
+        for (const s of draftState.shapes) drawShapeUV(s, '#38bdf8', false);
+        if (draftState.cursor) {
+          const [cu, cv] = draftState.cursor;
+          if (draftState.tool === 'POLYLINE' && draftState.polyPts.length > 0) {
+            drawShapeUV({ kind: 'POLYLINE', pts: [...draftState.polyPts, [cu, cv]] }, '#facc15', true);
+          } else if (draftState.dragStart) {
+            drawShapeUV({ kind: draftState.tool, u0: draftState.dragStart[0], v0: draftState.dragStart[1], u1: cu, v1: cv }, '#facc15', true);
+          }
+        }
+      }
+
+      if (boxSelect.active) {
+        const x = Math.min(boxSelect.x0, boxSelect.x1);
+        const y = Math.min(boxSelect.y0, boxSelect.y1);
+        const bw = Math.abs(boxSelect.x1 - boxSelect.x0);
+        const bh = Math.abs(boxSelect.y1 - boxSelect.y0);
+        const isCrossing = boxSelect.x1 < boxSelect.x0;
+        ctx.save();
+        ctx.fillStyle = isCrossing ? 'rgba(34, 197, 94, 0.14)' : 'rgba(56, 189, 248, 0.14)';
+        ctx.strokeStyle = isCrossing ? '#22c55e' : '#38bdf8';
+        ctx.lineWidth = 1.5;
+        if (isCrossing) ctx.setLineDash([6, 4]);
+        ctx.fillRect(x, y, bw, bh);
+        ctx.strokeRect(x, y, bw, bh);
+        ctx.restore();
+      }
+    }
+
+    function _attachSketchPlane(planeObj, toolName) {
+      draftState.plane = planeObj;
+      draftState.awaitingFace = false;
+      draftState.active = true;
+      draftState.tool = toolName || draftState.tool || 'LINE';
+      draftState.dragStart = null;
+      draftState.polyPts = [];
+      sketchHud.style.display = 'flex';
+      const xyBtn = sketchHud.querySelector('#gp3d-sketch-default-xy');
+      if (xyBtn) xyBtn.style.display = 'none';
+      sketchCanvas.style.pointerEvents = 'auto';
+      sketchCanvas.style.cursor = 'crosshair';
+      const lbl = sketchHud.querySelector('#gp3d-sketch-label');
+      if (lbl) lbl.textContent = draftState.tool === 'POLYLINE'
+        ? `Sketch (${planeObj.label}): P-Line — click points, double-click/Enter to finish`
+        : `Sketch (${planeObj.label}): ${draftState.tool} — click-drag or 2-click, Esc to finish`;
+      _renderOverlay();
+    }
+
+    function _setDraftTool(toolName) {
+      draftState.tool = toolName || 'LINE';
+      // Check if user already picked a face with point + normal
+      const faceHit = (inputCtrl.selectedEntities || []).find((it) => it && it.type === 'face' && it.point && it.normal);
+      if (draftState.plane) {
+        _attachSketchPlane(draftState.plane, draftState.tool);
+        return;
+      }
+      if (faceHit) {
+        const size = Math.max(80, Math.min(800, inputCtrl.spherical.radius * 0.25));
+        _attachSketchPlane(_buildPlaneBasis(faceHit.point, faceHit.normal, faceHit.subEntityId || 'Picked Face', size), draftState.tool);
+        return;
+      }
+      // Require face picker first (with optional Front XY shortcut)
+      draftState.awaitingFace = true;
+      draftState.active = false;
+      inputCtrl.setFilter('face');
+      sketchCanvas.style.pointerEvents = 'none';
+      sketchHud.style.display = 'flex';
+      const xyBtn = sketchHud.querySelector('#gp3d-sketch-default-xy');
+      if (xyBtn) xyBtn.style.display = 'inline-block';
+      const lbl = sketchHud.querySelector('#gp3d-sketch-label');
+      if (lbl) lbl.textContent = 'Select a face on the model to attach your sketch plane';
+    }
+
+    function _exitDraftMode() {
+      draftState.active = false;
+      draftState.awaitingFace = false;
+      draftState.tool = null;
+      draftState.dragStart = null;
+      draftState.polyPts = [];
+      sketchHud.style.display = 'none';
+      sketchCanvas.style.pointerEvents = 'none';
+      _renderOverlay();
+    }
+
+    // Intercept face pick when awaiting a sketch plane
+    canvas.addEventListener('mouseup', (e) => {
+      if (!draftState.awaitingFace || e.button !== 0) return;
+      const hit = inputCtrl.performRaycast(e);
+      if (hit && hit.point && hit.normal) {
+        const size = Math.max(80, Math.min(800, inputCtrl.spherical.radius * 0.25));
+        _attachSketchPlane(_buildPlaneBasis(hit.point, hit.normal, hit.subEntityId || 'Picked Face', size), draftState.tool);
+      }
+    });
+
+    const xyDefaultBtn = sketchHud.querySelector('#gp3d-sketch-default-xy');
+    if (xyDefaultBtn) {
+      xyDefaultBtn.addEventListener('click', () => {
+        const size = Math.max(80, Math.min(800, inputCtrl.spherical.radius * 0.25));
+        _attachSketchPlane(_buildPlaneBasis(inputCtrl.target || [0, 0, 0], [0, 0, 1], 'Front XY', size), draftState.tool);
+      });
+    }
+
+    sketchHud.querySelector('#gp3d-sketch-clear').addEventListener('click', () => {
+      draftState.shapes = [];
+      draftState.polyPts = [];
+      draftState.dragStart = null;
+      _renderOverlay();
+    });
+    sketchHud.querySelector('#gp3d-sketch-exit').addEventListener('click', _exitDraftMode);
+
+    sketchCanvas.addEventListener('mousedown', (e) => {
+      if (!draftState.active) return;
+      const r = sketchCanvas.getBoundingClientRect();
+      const uv = _screenToPlaneUV(e.clientX - r.left, e.clientY - r.top);
+      if (e.button === 2) {
+        if (draftState.tool === 'POLYLINE' && draftState.polyPts.length >= 2) {
+          draftState.shapes.push({ kind: 'POLYLINE', pts: draftState.polyPts.slice() });
+          draftState.polyPts = [];
+        }
+        draftState.dragStart = null;
+        _renderOverlay();
+        return;
+      }
+      if (draftState.tool === 'POLYLINE') {
+        draftState.polyPts.push(uv);
+      } else if (!draftState.dragStart) {
+        draftState.dragStart = uv;
+      } else {
+        draftState.shapes.push({ kind: draftState.tool, u0: draftState.dragStart[0], v0: draftState.dragStart[1], u1: uv[0], v1: uv[1] });
+        draftState.dragStart = null;
+      }
+      _renderOverlay();
+    });
+    sketchCanvas.addEventListener('mousemove', (e) => {
+      if (!draftState.active) return;
+      const r = sketchCanvas.getBoundingClientRect();
+      draftState.cursor = _screenToPlaneUV(e.clientX - r.left, e.clientY - r.top);
+      _renderOverlay();
+    });
+    sketchCanvas.addEventListener('mouseup', (e) => {
+      if (!draftState.active || draftState.tool === 'POLYLINE' || !draftState.dragStart) return;
+      const r = sketchCanvas.getBoundingClientRect();
+      const uv = _screenToPlaneUV(e.clientX - r.left, e.clientY - r.top);
+      if (Math.hypot(uv[0] - draftState.dragStart[0], uv[1] - draftState.dragStart[1]) > 1.0) {
+        draftState.shapes.push({ kind: draftState.tool, u0: draftState.dragStart[0], v0: draftState.dragStart[1], u1: uv[0], v1: uv[1] });
+        draftState.dragStart = null;
+        _renderOverlay();
+      }
+    });
+    sketchCanvas.addEventListener('dblclick', () => {
+      if (draftState.tool === 'POLYLINE' && draftState.polyPts.length >= 2) {
+        draftState.shapes.push({ kind: 'POLYLINE', pts: draftState.polyPts.slice() });
+        draftState.polyPts = [];
+        _renderOverlay();
+      }
+    });
+    sketchCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // Shift+Left-Drag Rubber-Band Box Select on main 3D canvas
+    function _projectPointToScreen(p, pv, w, h) {
+      const x = pv[0]*p[0] + pv[4]*p[1] + pv[8]*p[2] + pv[12];
+      const y = pv[1]*p[0] + pv[5]*p[1] + pv[9]*p[2] + pv[13];
+      const cw = pv[3]*p[0] + pv[7]*p[1] + pv[11]*p[2] + pv[15];
+      if (Math.abs(cw) < 1e-6) return null;
+      return [((x / cw) * 0.5 + 0.5) * w, (0.5 - (y / cw) * 0.5) * h];
+    }
+
+    function _mulMat4(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) {
+        for (let r = 0; r < 4; r++) {
+          o[c*4 + r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+        }
+      }
+      return o;
+    }
+
+    canvas.addEventListener('mousedown', (e) => {
+      if (draftState.active || !e.shiftKey || e.button !== 0) return;
+      e.stopPropagation();
+      const r = canvas.getBoundingClientRect();
+      boxSelect.active = true;
+      boxSelect.x0 = e.clientX - r.left;
+      boxSelect.y0 = e.clientY - r.top;
+      boxSelect.x1 = boxSelect.x0;
+      boxSelect.y1 = boxSelect.y0;
+      _renderOverlay();
+    }, true);
+
+    window.addEventListener('mousemove', (e) => {
+      if (!boxSelect.active) return;
+      const r = canvas.getBoundingClientRect();
+      boxSelect.x1 = e.clientX - r.left;
+      boxSelect.y1 = e.clientY - r.top;
+      _renderOverlay();
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!boxSelect.active) return;
+      const minX = Math.min(boxSelect.x0, boxSelect.x1);
+      const maxX = Math.max(boxSelect.x0, boxSelect.x1);
+      const minY = Math.min(boxSelect.y0, boxSelect.y1);
+      const maxY = Math.max(boxSelect.y0, boxSelect.y1);
+      const isCrossing = boxSelect.x1 < boxSelect.x0;
+      boxSelect.active = false;
+      _renderOverlay();
+      if (maxX - minX < 4 && maxY - minY < 4) return;
+
+      const pv = _mulMat4(projMatrix, viewMatrix);
+      const w = sketchCanvas.width, h = sketchCanvas.height;
+      const matched = [];
+      for (const [pid, part] of renderParts.entries()) {
+        if (!part || part.visible === false || !part.positions || part.positions.length < 8) continue;
+        let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
+        for (let i = 0; i < part.positions.length; i += 8) {
+          const px=part.positions[i], py=part.positions[i+1], pz=part.positions[i+2];
+          if (px<x0) x0=px; if (py<y0) y0=py; if (pz<z0) z0=pz;
+          if (px>x1) x1=px; if (py>y1) y1=py; if (pz>z1) z1=pz;
+        }
+        const corners = [[x0,y0,z0],[x1,y0,z0],[x0,y1,z0],[x1,y1,z0],[x0,y0,z1],[x1,y0,z1],[x0,y1,z1],[x1,y1,z1]];
+        let allIn = true, anyIn = false;
+        let bx0=Infinity, by0=Infinity, bx1=-Infinity, by1=-Infinity;
+        for (const c of corners) {
+          const sp = _projectPointToScreen(c, pv, w, h);
+          if (!sp) { allIn = false; continue; }
+          if (sp[0]<bx0) bx0=sp[0]; if (sp[1]<by0) by0=sp[1];
+          if (sp[0]>bx1) bx1=sp[0]; if (sp[1]>by1) by1=sp[1];
+          const inside = (sp[0] >= minX && sp[0] <= maxX && sp[1] >= minY && sp[1] <= maxY);
+          if (inside) anyIn = true; else allIn = false;
+        }
+        const overlap = (bx0 <= maxX && bx1 >= minX && by0 <= maxY && by1 >= minY);
+        if ((isCrossing && (anyIn || overlap)) || (!isCrossing && allIn)) {
+          matched.push(pid);
+        }
+      }
+      if (matched.length > 0) {
+        selectedPartIds = new Set(matched);
+        activePartId = matched[0];
+        isSelected = true;
+        hasSelection = true;
+        if (assemblyTree && typeof assemblyTree.setSelectedIds === 'function') {
+          assemblyTree.setSelectedIds(matched);
+        } else if (assemblyTree && typeof assemblyTree.setSelected === 'function') {
+          assemblyTree.setSelected(activePartId);
+        }
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && draftState.active) _exitDraftMode();
+      if (e.key === 'Enter' && draftState.active && draftState.tool === 'POLYLINE' && draftState.polyPts.length >= 2) {
+        draftState.shapes.push({ kind: 'POLYLINE', pts: draftState.polyPts.slice() });
+        draftState.polyPts = [];
+        _renderOverlay();
+      }
+    });
+
+    const truckcadUI = new TruckCADUI({ basePath });
+    truckcadUI.mount();
+
+    toolbarUI.init().then(() => {
+      truckcadUI.attachToolbarButton();
+      const partPickButton = document.getElementById('btn-sel-part');
+      const snapButton = document.getElementById('btn-snap-toggle');
+      const flatLinesBtn = document.getElementById('btn-view-flatlines');
+      if (partPickButton) partPickButton.classList.add('active');
+      if (snapButton) snapButton.classList.toggle('active', inputCtrl.csnapEnabled);
+      if (flatLinesBtn) flatLinesBtn.classList.add('active');
+    });
+
+    // Session shortcuts
+    window.addEventListener('keydown', (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName)) return;
+      const shortcuts = { n: 'FILE_NEW', o: 'FILE_OPEN', s: 'FILE_SAVE', i: 'FILE_IMPORT', z: 'EDIT_UNDO', y: 'EDIT_REDO' };
+      const command = shortcuts[event.key.toLowerCase()];
+      if (!command || !toolbarUI.manifest) return;
+      const tool = (toolbarUI.manifest.tools || []).find((item) => item.command === command);
+      if (!tool) return;
+      event.preventDefault();
+      toolbarUI.executeAction(tool);
+    });
+
+    // Preferences Modal Events
+    modalClose.onclick = () => prefModal.classList.remove('active');
+    modalSave.onclick = () => {
+      toolbarUI.setTheme(modalThemeSelect.value);
+      prefModal.classList.remove('active');
+    };
+
+    // WebSocket Streaming Integration
+    const parser = new StreamParser();
+    let ws = null;
+
+    function connectWS() {
+      const wsStart = performance.now();
+      ws = new WebSocket(wsEndpoint);
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => {
+        wsBadge.textContent = 'Connected';
+        wsBadge.className = 'badge badge-connected';
+      };
+      ws.onclose = () => {
+        wsBadge.textContent = 'Disconnected';
+        wsBadge.className = 'badge badge-disconnected';
+        setTimeout(connectWS, 2000);
+      };
+      ws.onmessage = (evt) => {
+        const msgStart = performance.now();
+        if (!(evt.data instanceof ArrayBuffer)) return;
+        const frame = parser.parse(evt.data);
+        if (!frame) return;
+        if (frame.float32View) {
+          const totalVCount = frame.vertexCount;
+          if (vtxStat) vtxStat.textContent = totalVCount.toLocaleString();
+          if (telemVbo) telemVbo.textContent = `${(totalVCount * 32).toLocaleString()} Bytes`;
+
+          fetch(`${basePath}/api/toolbar/execute`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: 'NOOP' })
+          })
+            .then((r) => r.json())
+            .then((execData) => {
+              if (execData && execData.document) {
+                syncRenderRegistryFromDoc(execData.document, execData.parts_geometry);
+              }
+              if (telemLatency) telemLatency.textContent = `${(performance.now() - msgStart).toFixed(1)} ms`;
+            })
+            .catch(() => {});
+        }
+        parser.sendAck(ws, frame.frameId);
+      };
+    }
+    connectWS();
+
+    // Render Loop with Diagnostics Telemetry & Tri-Mode Shading Pipeline
+    gl.enable(gl.DEPTH_TEST);
+    let lastTime = performance.now();
+    let frames = 0;
+
+    window.addEventListener('resize', () => inputCtrl.updateCamera());
+    inputCtrl.updateCamera();
+
+    function render(time) {
+      const frameStart = performance.now();
+      if (draftState.active && draftState.plane) _renderOverlay();
+      requestAnimationFrame(render);
+      frames++;
+      if (time - lastTime >= 1000) {
+        fpsStat.textContent = frames;
+        frames = 0;
+        lastTime = time;
+      }
+
+      gl.clearColor(0.05, 0.07, 0.10, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      let totalRenderedVerts = 0;
+      for (const [pid, part] of renderParts.entries()) {
+        if (!part.visible || part.vertexCount === 0) continue;
+        totalRenderedVerts += part.vertexCount;
+
+        // PASS 1: Main Surface / Mesh Shading Pass
+        gl.useProgram(program);
+        gl.uniformMatrix4fv(uProjLoc, false, projMatrix);
+        gl.uniformMatrix4fv(uViewLoc, false, viewMatrix);
+        gl.uniform3f(uLightDirLoc, 0.5, 1.0, 0.7);
+        gl.uniform1i(uShadingModeLoc, currentShadingMode);
+        gl.uniform3f(uEdgeColorLoc, 0.05, 0.07, 0.09);
+
+        const partOpacity = (part.opacity !== undefined) ? Math.max(0.05, Math.min(1.0, Number(part.opacity))) : 1.0;
+        gl.uniform1f(uOpacityLoc, partOpacity);
+        if (partOpacity < 0.999) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.depthMask(false);
+        } else {
+          gl.disable(gl.BLEND);
+          gl.depthMask(true);
+        }
+
+        const isPartActive = selectedPartIds.has(pid) || (pid === activePartId);
+        if (isPartActive && isSelected) {
+          gl.uniform3f(uColorLoc, 0.95, 0.55, 0.05);
+        } else if (pid === hoveredPartId && isHovered) {
+          gl.uniform3f(uColorLoc, 0.20, 0.75, 1.00);
+        } else if (part.customColor && Array.isArray(part.customColor)) {
+          gl.uniform3f(uColorLoc, part.customColor[0], part.customColor[1], part.customColor[2]);
+        } else if (currentShadingMode === ShadingMode.FLAT_LINES) {
+          gl.uniform3f(uColorLoc, 0.29, 0.48, 0.69);
+        } else {
+          gl.uniform3f(uColorLoc, 0.125, 0.502, 0.941);
+        }
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, part.vbo);
+        const aPos = gl.getAttribLocation(program, 'position');
+        const aNorm = gl.getAttribLocation(program, 'normal');
+        const aUv = gl.getAttribLocation(program, 'uv');
+
+        if (aPos >= 0) {
+          gl.enableVertexAttribArray(aPos);
+          gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 32, 0);
+        }
+        if (aNorm >= 0) {
+          gl.enableVertexAttribArray(aNorm);
+          gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 32, 12);
+        }
+        if (aUv >= 0) {
+          gl.enableVertexAttribArray(aUv);
+          gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 32, 24);
+        }
+
+        if (currentShadingMode === ShadingMode.WIREFRAME) {
+          if (part.wireIndexCount > 0) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.wireIbo);
+            gl.drawElements(gl.LINES, part.wireIndexCount, gl.UNSIGNED_INT, 0);
+          } else if (part.indexCount > 0) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.ibo);
+            gl.drawElements(gl.LINES, part.indexCount, gl.UNSIGNED_INT, 0);
+          } else {
+            gl.drawArrays(gl.LINES, 0, part.vertexCount);
+          }
+        } else {
+          if (part.indexCount > 0) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.ibo);
+            gl.drawElements(gl.TRIANGLES, part.indexCount, gl.UNSIGNED_INT, 0);
+          } else {
+            gl.drawArrays(gl.TRIANGLES, 0, part.vertexCount);
+          }
+
+          // PASS 2: Contrasting Dark Boundary Lines Pass (for FLAT_LINES mode)
+          if (currentShadingMode === ShadingMode.FLAT_LINES && part.wireIndexCount > 0) {
+            gl.useProgram(wireProgram);
+            gl.uniformMatrix4fv(uWireProjLoc, false, projMatrix);
+            gl.uniformMatrix4fv(uWireViewLoc, false, viewMatrix);
+            gl.uniform3f(uWireColorLoc, 0.05, 0.07, 0.09);
+
+            gl.bindBuffer(gl.ARRAY_BUFFER, part.vbo);
+            const wPos = gl.getAttribLocation(wireProgram, 'position');
+            if (wPos >= 0) {
+              gl.enableVertexAttribArray(wPos);
+              gl.vertexAttribPointer(wPos, 3, gl.FLOAT, false, 32, 0);
+            }
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.wireIbo);
+            gl.drawElements(gl.LINES, part.wireIndexCount, gl.UNSIGNED_INT, 0);
+          }
+        }
+      }
+      if (vtxStat && totalRenderedVerts > 0) {
+        vtxStat.textContent = totalRenderedVerts.toLocaleString();
+      }
+
+      // 2D Overlay Pass
+      snapOverlay.render();
+
+      // Viridian Arcball Gizmo Pass
+      if (trackballGizmo) {
+        trackballGizmo.render(viewMatrix);
+      }
+
+      const frameDur = performance.now() - frameStart;
+      if (telemFrameTime) telemFrameTime.textContent = `${frameDur.toFixed(1)} ms`;
+    }
+    requestAnimationFrame(render);
+</script>
+</body>
+</html>

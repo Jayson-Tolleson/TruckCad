@@ -1,0 +1,54 @@
+# Python environments
+.venv/
+venv/
+env/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Runtime and local state
+instance/
+*.log
+logs/
+tmp/
+temp/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+*service-account*.json
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Temporary and backup source files
+*.bak*
+*.backup
+*.save
+*.working-viewport
+*_bak
+
+# Local build artifacts
+build/
+dist/
+*.egg-info/
+
+# Git itself
+.git/
+
+# Keep engineering deliverables versioned:
+# STEP, STL, CAD projects, and BOM files are not globally ignored.

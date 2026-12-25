@@ -1,0 +1,17 @@
+/opt/pyvenv/lib/python3.13/site-packages/cadquery/utils.py:82: FutureWarning: save will be removed in the next release.
+  warn(f"{f.__name__} will be removed in the next release.", FutureWarning)
+[Interference] HM290_Front vs HM290_Rear: PASS
+[Interference] HM290_Front vs Bellhousing_Round: PASS
+[Interference] HM290_Rear vs Shift_Tower_Cover: PASS
+[Interference] HM290_Rear vs Adapter_Spacer: PASS
+[Interference] Adapter_Spacer vs NP205_Case: PASS
+[Interference] NP205_Case vs NP205_PTO_Cover: PASS
+[Interference] NP205_Case vs NP205_Inspection_Cover: PASS
+[Interference] NP205_Case vs NP205_Front_Retainer: PASS
+[Interference] NP205_Case vs NP205_Rear_Retainer: PASS
+[Interference] Wet_Clutch_Basket vs NP016_Idler_Cluster: PASS
+[Interference] 12V_Coil_Ring vs NP016_Idler_Cluster: PASS
+[Interference] Crossover_Linkage_4H vs NP016_Idler_Cluster: PASS
+Isolated AWD sub-assembly exported: build/step/NP205_12V_AWD_SubAssembly.step
+Master v9 assembly exported: build/step/Full_Drivetrain.step
+BOM manifest exported: build/bom_manifest.json

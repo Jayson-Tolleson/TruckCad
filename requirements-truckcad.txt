@@ -1,0 +1,4 @@
+# TruckCAD web routes are part of the GeoParametric3D application runtime.
+# CadQuery is intentionally isolated from the platform interpreter.
+# Install worker requirements into GeoParametric3D/.venv only:
+#   .venv/bin/python -m pip install -r requirements-cadquery-worker.txt

@@ -1,0 +1,1451 @@
+"""
+GeoParametric3D Modernized Quart + Hypercorn Workstation Server.
+Directly integrates binary streaming, multi-route ingestion, SDF evaluation,
+and UI management into an ASGI architecture.
+"""
+
+from __future__ import annotations
+import asyncio
+import copy
+import os
+import struct
+import numpy as np
+from quart import Quart, websocket, jsonify, request, send_from_directory
+from hypercorn.config import Config
+from hypercorn.asyncio import serve
+
+from src.config import (
+    STREAMING_CONFIG,
+    format_dimensions_dual,
+)
+
+from src.core.header import XBFHeader, XBF_HEADER_SIZE
+from src.core.protocol import FormatType, BinaryCommandID, AttributeMask, AttributeFlag
+from src.core.sdf import evaluate_ngon_with_holes, generate_bounding_quad
+from src.server.backpressure import BackpressureController
+from src.server.geometry_stream import GeometryStreamServer
+from src.importers import ingest_cad_file, get_importer_for_extension
+from src.ui.app_window import AppWindow, ThemeMode, ProjectionMode
+from src.ui.gizmo_sliders import GizmoSliders, GizmoAxis, GizmoMode
+from src.truckcad.routes import register_truckcad_routes
+from src.core.document import CADDocument, CommandDispatcher, SelectionFilter
+from src.core.sdf import dissolve_coplanar_triangles
+
+from src.importers import get_importer_for_extension
+from src.ui.canonical_tool_manifest import (
+    CANONICAL_TOOL_MANIFEST,
+    CANONICAL_TOOL_REGISTRY,
+    MANIFEST_VERSION,
+    ICON_LIBRARY,
+    TOOL_BY_ID,
+    TOOL_BY_COMMAND,
+    LEGACY_ID_MAP,
+    RIBBON_TOOLS,
+)
+
+# ---------------------------------------------------------------------------
+# ASGI Application Instantiation
+# ---------------------------------------------------------------------------
+app = Quart(
+    __name__,
+    static_folder=os.path.abspath(os.path.join(os.path.dirname(__file__), "../client")),
+    static_url_path="",
+)
+
+# Large CAD/mesh uploads: 750 MiB file plus multipart overhead.
+app.config["MAX_CONTENT_LENGTH"] = 800 * 1024 * 1024
+app.config["MAX_FORM_MEMORY_SIZE"] = 2 * 1024 * 1024
+
+# TruckCAD is a native project workspace; its routes and disk-backed project manager
+# are isolated from the active CADDocument and the GeoParametric3D viewport state.
+register_truckcad_routes(app)
+
+
+# Core Runtime Subsystems
+backpressure = BackpressureController(max_pending_frames=2, timeout_seconds=0.5)
+stream_server = GeometryStreamServer(backpressure=backpressure)
+app_window = AppWindow()
+gizmo = GizmoSliders()
+cad_document = CADDocument()
+command_dispatcher = CommandDispatcher(cad_document)
+
+# Full in-memory document snapshots are used by Session Undo/Redo. They retain
+# imported mesh buffers as well as metadata, unlike the older journal's to_dict snapshots.
+DOCUMENT_HISTORY_LIMIT = 50
+_document_undo_stack = []
+_document_redo_stack = []
+_part_occ_shapes = {}  # part_id -> OpenCASCADE TopoDS_Shape for lossless STEP export
+
+
+def _copy_document_state(state):
+    """Copy mutable document metadata while sharing immutable imported mesh buffers."""
+    memo = {}
+    parts = state.get("parts", {}) if isinstance(state, dict) else {}
+    for part in parts.values() if isinstance(parts, dict) else ():
+        for field_name in ("mesh_vertices", "mesh_indices"):
+            array = getattr(part, field_name, None)
+            if isinstance(array, np.ndarray):
+                # Imported buffers are treated as immutable source data; generate_mesh
+                # copies them before applying transforms, and imports replace these refs.
+                memo[id(array)] = array
+    return copy.deepcopy(state, memo)
+
+
+def _push_document_undo() -> None:
+    _document_undo_stack.append(_copy_document_state(cad_document.__dict__))
+    if len(_document_undo_stack) > DOCUMENT_HISTORY_LIMIT:
+        _document_undo_stack.pop(0)
+    _document_redo_stack.clear()
+
+
+def _restore_document_state(snapshot) -> None:
+    cad_document.__dict__.clear()
+    cad_document.__dict__.update(_copy_document_state(snapshot))
+    # The dispatcher points to this stable CADDocument instance; reset explicitly
+    # in case a future implementation replaces the document object itself.
+    command_dispatcher.document = cad_document
+
+
+def _document_response(status='success', **extra):
+    result = {
+        'status': status,
+        'document': cad_document.to_dict(),
+        'parts_geometry': cad_document.get_parts_geometry_manifest(),
+        'history': {'undo': len(_document_undo_stack), 'redo': len(_document_redo_stack)},
+    }
+    result.update(extra)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Static WebGL Client Routing
+# ---------------------------------------------------------------------------
+@app.route("/")
+async def index():
+    """Serve main WebGL CAD viewport."""
+    return await send_from_directory(app.static_folder, "index.html")
+
+
+@app.route("/js/<path:filename>")
+async def static_js(filename: str):
+    """Serve client-side ES6 modules."""
+    js_dir = os.path.join(app.static_folder, "js")
+    return await send_from_directory(js_dir, filename)
+
+
+# ---------------------------------------------------------------------------
+# High-Throughput Binary WebSocket Streaming Gateway
+# ---------------------------------------------------------------------------
+@app.websocket("/ws/geometry")
+async def ws_geometry():
+    """
+    Binary WebSocket stream endpoint streaming 64-byte universal header frames
+    with token-based backpressure flow control.
+    """
+    client_id = None
+    try:
+        current_ws = websocket._get_current_object()
+        client_id = await stream_server.register_connection(current_ws)
+
+        # Stream initial geometry directly from authoritative CADDocument
+        init_v, init_idx = cad_document.get_combined_geometry()
+        init_frame = stream_server.build_full_sync_frame(init_v, init_idx)
+        await websocket.send(init_frame)
+
+        while True:
+            msg = await websocket.receive()
+            await stream_server.handle_client_message(client_id, msg)
+
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        app.logger.warning(f"WebSocket exception for client {client_id}: {exc}")
+    finally:
+        if client_id is not None:
+            stream_server.unregister_connection(client_id)
+
+
+# ---------------------------------------------------------------------------
+# UI, Toolbar, and Metrology REST Endpoints
+# ---------------------------------------------------------------------------
+@app.route("/api/toolbar", methods=["GET"])
+async def get_toolbar():
+    """Return the canonical GeoParametic3D tool  manifest categorized into 3 rows."""
+    try:
+        manifest_data = CANONICAL_TOOL_REGISTRY.get_manifest()
+        return jsonify({
+            "version": MANIFEST_VERSION,
+            "icon_library": ICON_LIBRARY,
+            "total_count": manifest_data["total_count"],
+            "ribbon_count": len(RIBBON_TOOLS),
+            "tools": CANONICAL_TOOL_MANIFEST,
+            "rows": manifest_data["rows"],
+            "document": cad_document.to_dict(),
+        }), 200
+    except Exception as e:
+        app.logger.exception("Error serving toolbar manifest")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/toolbar/execute", methods=["POST"])
+async def execute_toolbar_action():
+    """
+    Execute a toolbar action and update document sequence state.
+    """
+    data = await request.get_json() or {}
+    command = data.get("command")
+    button_id = data.get("button_id") or data.get("btn_id")
+    params = data.get("params") or {}
+
+    if not command and button_id:
+        reg_res = CANONICAL_TOOL_REGISTRY.execute(button_id, **params)
+        command = reg_res.get("command") or button_id
+
+    import math
+    # Undo/Redo restores full document snapshots and streams the restored geometry.
+    if command == "EDIT_UNDO":
+        if not _document_undo_stack:
+            return jsonify(_document_response('noop', message='Undo history is empty'))
+        _document_redo_stack.append(_copy_document_state(cad_document.__dict__))
+        _restore_document_state(_document_undo_stack.pop())
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(action='undo'))
+    if command == "EDIT_REDO":
+        if not _document_redo_stack:
+            return jsonify(_document_response('noop', message='Redo history is empty'))
+        _document_undo_stack.append(_copy_document_state(cad_document.__dict__))
+        if len(_document_undo_stack) > DOCUMENT_HISTORY_LIMIT:
+            _document_undo_stack.pop(0)
+        _restore_document_state(_document_redo_stack.pop())
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(action='redo'))
+
+    # Distinct CREATE vs MODIFY dispatch
+    is_primitive_create = command and (command.startswith("PRIMITIVE_") or command.startswith("btn-solid-") or command.startswith("btn-prim-") or command == "DATUM_PLANE")
+    
+    if command == "FILE_NEW":
+        _push_document_undo()
+        cad_document.parts.clear()
+        cad_document.journal.undo_stack.clear()
+        cad_document.journal.redo_stack.clear()
+        cad_document._part_counter = 0
+        cad_document._init_default_scene()
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify({
+            "status": "success",
+            "document": cad_document.to_dict(),
+            "parts_geometry": cad_document.get_parts_geometry_manifest()
+        })
+
+    elif command in ("EDIT_DELETE", "DELETE_PART", "PART_DELETE"):
+        target_pid = params.get("part_id")
+        if not target_pid and cad_document.selection.selected_entity_uids:
+            # Find part owning selected topology
+            for uid in list(cad_document.selection.selected_entity_uids):
+                for pid, p in list(cad_document.parts.items()):
+                    if uid in p.topology_map or uid == pid:
+                        target_pid = pid
+                        break
+        if not target_pid and cad_document.parts:
+            target_pid = next(iter(cad_document.parts.keys()))
+        deleted = False
+        if target_pid and target_pid in cad_document.parts:
+            _push_document_undo()
+            deleted = cad_document.delete_part(target_pid)
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify({
+            "status": "success",
+            "deleted_part_id": target_pid if deleted else None,
+            "document": cad_document.to_dict(),
+            "parts_geometry": cad_document.get_parts_geometry_manifest()
+        })
+
+    elif command in ("TRANSFORM_MOVE", "TRANSFORM_ROTATE", "TRANSFORM_SCALE"):
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if part:
+            _push_document_undo()
+            if command == "TRANSFORM_MOVE":
+                part.position_mm[0] += float(params.get("dx_mm", 0.0))
+                part.position_mm[1] += float(params.get("dy_mm", 0.0))
+                part.position_mm[2] += float(params.get("dz_mm", 0.0))
+            elif command == "TRANSFORM_ROTATE":
+                ang = float(params.get("angle_deg", 0.0))
+                ax = str(params.get("axis", "Z")).upper()
+                idx_ax = {"X": 0, "Y": 1, "Z": 2}.get(ax, 2)
+                part.rotation_deg[idx_ax] += ang
+            elif command == "TRANSFORM_SCALE":
+                factor = max(0.01, float(params.get("factor", 1.0)))
+                part.scale = [part.scale[0] * factor, part.scale[1] * factor, part.scale[2] * factor]
+            cad_document.mutate_sequence()
+            v, idx = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx)
+            return jsonify(_document_response(modified_part_id=part.part_id))
+
+    elif command == "EDIT_DUPLICATE":
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if part:
+            _push_document_undo()
+            offset_x = float(params.get("offset_x_mm", 50.0))
+            copies = max(1, min(20, int(params.get("instances", 1))))
+            last_new = None
+            for ci in range(1, copies + 1):
+                new_pos = [part.position_mm[0] + offset_x * ci, part.position_mm[1], part.position_mm[2]]
+                np_part = cad_document.add_part(
+                    name=f"{part.name}_copy{ci}",
+                    dimensions_mm=part.dimensions_mm,
+                    volume_cm3=part.volume_cm3,
+                    surface_area_cm2=part.surface_area_cm2,
+                    mesh_type=part.mesh_type,
+                    params=copy.deepcopy(part.params),
+                    position_mm=new_pos,
+                    rotation_deg=list(part.rotation_deg),
+                    scale=list(part.scale),
+                )
+                if getattr(part, "mesh_vertices", None) is not None:
+                    np_part.mesh_vertices = part.mesh_vertices.copy()
+                if getattr(part, "mesh_indices", None) is not None:
+                    np_part.mesh_indices = part.mesh_indices.copy()
+                if part.part_id in _part_occ_shapes:
+                    _part_occ_shapes[np_part.part_id] = _part_occ_shapes[part.part_id]
+                last_new = np_part
+            v, idx = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx)
+            return jsonify(_document_response(part_id=last_new.part_id if last_new else None))
+
+    elif command == "MATERIAL_ASSIGN":
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if part:
+            _push_document_undo()
+            mat_label = str(params.get("material_name") or "Structural Steel (7.85 g/cm3)")
+            part.material = mat_label
+            import re as _re
+            m = _re.search(r"([0-9]+\.?[0-9]*)\s*g/cm", mat_label)
+            if m:
+                part.density_g_cm3 = float(m.group(1))
+            cad_document.mutate_sequence()
+            return jsonify(_document_response(modified_part_id=part.part_id, material=part.material, density=part.density_g_cm3))
+
+    elif command == "VIEW_APPEARANCE":
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if part:
+            part.params["opacity"] = max(0.05, min(1.0, float(params.get("opacity", 1.0))))
+            if params.get("color_hex"):
+                part.params["color_hex"] = str(params["color_hex"])
+            cad_document.mutate_sequence()
+            return jsonify(_document_response(modified_part_id=part.part_id, opacity=part.params["opacity"]))
+
+    elif command == "PROPERTY_UPDATE":
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if part:
+            _push_document_undo()
+            px = float(params.get("pos_x", part.position_mm[0]))
+            py = float(params.get("pos_y", part.position_mm[1]))
+            pz = float(params.get("pos_z", part.position_mm[2]))
+            part.position_mm = [px, py, pz]
+
+            sx = float(params.get("scale_x", part.scale[0]))
+            sy = float(params.get("scale_y", part.scale[1]))
+            sz = float(params.get("scale_z", part.scale[2]))
+            part.scale = [sx, sy, sz]
+
+            rx = float(params.get("rot_x", part.rotation_deg[0]))
+            ry = float(params.get("rot_y", part.rotation_deg[1]))
+            rz = float(params.get("rot_z", part.rotation_deg[2]))
+            part.rotation_deg = [rx, ry, rz]
+
+            w = float(params.get("width_mm", part.dimensions_mm[0]))
+            h = float(params.get("height_mm", part.dimensions_mm[1]))
+            d = float(params.get("depth_mm", part.dimensions_mm[2]))
+            part.dimensions_mm = (w, h, d)
+            part.volume_cm3 = (w * h * d * sx * sy * sz) / 1000.0
+            part.surface_area_cm2 = 2.0 * (w * h + h * d + d * w) / 100.0
+            if "material" in params:
+                part.material = params["material"]
+            if "density" in params:
+                part.density_g_cm3 = float(params["density"])
+            cad_document.mutate_sequence()
+            v, idx = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx)
+            return jsonify({
+                "status": "success",
+                "modified_part_id": part.part_id,
+                "document": cad_document.to_dict(),
+                "parts_geometry": cad_document.get_parts_geometry_manifest()
+            })
+
+    elif is_primitive_create:
+        p_type = command.replace("DATUM_", "").replace("btn-solid-", "").replace("btn-prim-", "").replace("PRIMITIVE_", "").lower()
+        part_num = cad_document._part_counter + 1
+        new_name = f"{p_type.capitalize()} Part {part_num}"
+        
+        w = float(params.get("width_mm", params.get("size", 304.8)))
+        h = float(params.get("height_mm", params.get("size", 304.8)))
+        d = float(params.get("depth_mm", params.get("size", 304.8)))
+        vol = (w * h * d) / 1000.0
+        surf = 2.0 * (w * h + h * d + d * w) / 100.0
+
+        offset_x = (len(cad_document.parts)) * 350.0
+        pos = [float(params.get("pos_x", offset_x)), float(params.get("pos_y", 0.0)), float(params.get("pos_z", 0.0))]
+        _push_document_undo()
+        new_part = cad_document.add_part(
+            name=new_name,
+            dimensions_mm=(w, h, d),
+            volume_cm3=vol,
+            surface_area_cm2=surf,
+            mesh_type=p_type,
+            params=params,
+            position_mm=pos
+        )
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify({
+            "status": "success",
+            "part_id": new_part.part_id,
+            "document": cad_document.to_dict(),
+            "parts_geometry": cad_document.get_parts_geometry_manifest()
+        })
+
+    command_name = command or "NOOP"
+    if command_name not in ("NOOP", "SNAP_TOGGLE", "SYSTEM_PREFERENCES") and not command_name.startswith(("SELECTION_FILTER_", "VIEW_")):
+        _push_document_undo()
+    result = command_dispatcher.dispatch(command_name, **params)
+    result["document"] = cad_document.to_dict()
+    result["parts_geometry"] = cad_document.get_parts_geometry_manifest()
+    result["history"] = {"undo": len(_document_undo_stack), "redo": len(_document_redo_stack)}
+    return jsonify(result)
+
+
+@app.route("/api/window/layout", methods=["GET", "POST"])
+async def handle_window_layout():
+    """Queries or modifies desktop window, 8-state theme, and docking drawer states."""
+    if request.method == "POST":
+        data = await request.get_json() or {}
+        if "theme" in data:
+            try:
+                app_window.set_theme(ThemeMode(data["theme"]))
+            except ValueError:
+                pass
+        if "projection" in data:
+            try:
+                app_window.set_projection(ProjectionMode(data["projection"]))
+            except ValueError:
+                pass
+        if "toggle_panel" in data:
+            app_window.toggle_panel(data["toggle_panel"])
+    return jsonify(app_window.to_dict())
+
+
+@app.route("/api/gizmo/transform", methods=["POST"])
+async def apply_gizmo_transform():
+    """Applies 3D gizmo translation/rotation deltas and broadcasts new 4x4 matrix."""
+    data = await request.get_json() or {}
+    entity_id = data.get("entity_id", "active_part")
+    mode = data.get("mode", "translate")
+    dx = float(data.get("dx", 0.0))
+    dy = float(data.get("dy", 0.0))
+    dz = float(data.get("dz", 0.0))
+
+    if mode == "translate":
+        event = gizmo.apply_translation_delta(entity_id, dx, dy, dz)
+    elif mode == "rotate":
+        event = gizmo.apply_rotation_delta(entity_id, dx, dy, dz)
+    else:
+        return jsonify({"error": "Unsupported gizmo mode"}), 400
+
+    mat_np = np.array(event.matrix_4x4, dtype=np.float32)
+    await stream_server.broadcast_transform(mat_np)
+    return jsonify(gizmo.to_dict())
+
+
+@app.route("/api/inspect/measure", methods=["POST"])
+async def inspect_measure():
+    """Returns authoritative dual-unit dimensions (mm, inches, feet)."""
+    data = await request.get_json() or {}
+    dx = float(data.get("dx_mm", 304.8))
+    dy = float(data.get("dy_mm", 304.8))
+    dz = float(data.get("dz_mm", 304.8))
+    vol = float(data.get("volume_cm3", 28316.846592))
+    return jsonify(format_dimensions_dual(dx, dy, dz, vol))
+
+
+@app.route("/api/selection/state", methods=["GET", "POST"])
+async def handle_selection_state():
+    """Synchronizes hierarchical selection state between client viewport and server document."""
+    if request.method == "POST":
+        data = await request.get_json() or {}
+        part_id = data.get("part_id")
+        sub_entity = data.get("sub_entity")
+        if not part_id and not sub_entity:
+            cad_document.selection.set_selection(None)
+        else:
+            filter_str = sub_entity.get("type", "PART") if sub_entity else "PART"
+            try:
+                cad_document.selection.active_filter = SelectionFilter(f"FILTER_{filter_str}")
+            except ValueError:
+                pass
+        return jsonify(cad_document.selection_state_dict()), 200
+    return jsonify(cad_document.selection_state_dict()), 200
+
+
+@app.route("/api/sdf/generate", methods=["POST"])
+async def generate_sdf():
+    """Generates procedural N-Gon quad and broadcasts via WebSocket."""
+    data = await request.get_json() or {}
+    radius = float(data.get("radius", 50.0))
+    sides = int(data.get("sides", 6))
+    holes = data.get("holes", [])
+
+    quad_verts = generate_bounding_quad(radius * 1.5)
+    stride_verts = np.zeros((6, 8), dtype=np.float32)
+    stride_verts[:, 0:3] = quad_verts
+    stride_verts[:, 5] = 1.0  # Normal Z
+
+    await stream_server.broadcast_geometry(stride_verts)
+    return jsonify({
+        "status": "success",
+        "sides": sides,
+        "radius": radius,
+        "holes": len(holes),
+        "triangles": 2
+    })
+
+
+
+import time as _time
+_import_jobs = {}  # job_id -> {stage, detail, percent, done, error, updated_at}
+
+
+def _set_job_progress(job_id: str, stage: str, detail: str = "", percent: int = 0, done: bool = False, error: str = None):
+    if not job_id:
+        return
+    entry = _import_jobs.get(job_id) or {"history": []}
+    msg = f"{stage}: {detail}" if detail else stage
+    if not entry["history"] or entry["history"][-1] != msg:
+        entry["history"].append(msg)
+        if len(entry["history"]) > 40:
+            entry["history"] = entry["history"][-40:]
+    entry.update({
+        "job_id": job_id,
+        "stage": stage,
+        "detail": detail,
+        "percent": int(max(0, min(100, percent))),
+        "done": bool(done),
+        "error": error,
+        "updated_at": _time.time(),
+    })
+    _import_jobs[job_id] = entry
+
+
+@app.route("/api/jobs/<job_id>", methods=["GET"])
+async def get_job_status(job_id: str):
+    """Returns live stage-by-stage progress for an upload/import job."""
+    entry = _import_jobs.get(job_id)
+    if not entry:
+        return jsonify({"job_id": job_id, "stage": "Waiting", "detail": "", "percent": 0, "done": False, "history": []}), 200
+    return jsonify(entry), 200
+
+
+UPLOAD_TMP_DIR = os.path.join("/tmp", "gp3d_chunk_uploads")
+os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
+
+
+async def _ingest_file_bytes(content: bytes, filename: str, upload_mode: str = "import", job_id: str = ""):
+    """Runs CAD/mesh import off the asyncio event loop so WS & UI stay responsive."""
+    ext = os.path.splitext(filename)[1].lower()
+    importer = get_importer_for_extension(ext)
+    try:
+        _set_job_progress(job_id, "Starting importer", f"{filename} ({len(content)/1048576:.1f} MB)", 3)
+        def _pcb(stage, detail="", pct=0):
+            _set_job_progress(job_id, stage, detail, pct)
+        result = await asyncio.to_thread(importer.import_bytes, content, filename=filename, progress_cb=_pcb)
+    except Exception as exc:
+        _set_job_progress(job_id, "Import failed", str(exc), 0, done=True, error=str(exc))
+        app.logger.warning(f"Import failed for {filename}: {exc}")
+        return jsonify({
+            "error": str(exc),
+            "filename": filename,
+            "format": ext,
+        }), 422
+
+    vertices = np.ascontiguousarray(result.vertices, dtype=np.float32)
+    indices = np.ascontiguousarray(result.indices, dtype=np.uint32).reshape(-1)
+
+    if vertices.ndim != 2 or vertices.shape[1] != 8:
+        return jsonify({"error": f"Importer returned invalid vertex shape: {vertices.shape}"}), 422
+    if not len(vertices) or not len(indices):
+        return jsonify({"error": "The uploaded file did not contain a renderable triangle mesh"}), 422
+    if len(indices) % 3:
+        return jsonify({"error": "Importer returned an index count that is not divisible by three"}), 422
+    if not np.isfinite(vertices).all():
+        return jsonify({"error": "Importer returned non-finite vertex values"}), 422
+    if len(indices) and int(indices.max()) >= len(vertices):
+        return jsonify({"error": "Importer returned invalid triangle indices"}), 422
+
+    stem = os.path.splitext(os.path.basename(filename))[0] or "Imported Part"
+    extents = tuple(float(x) for x in result.extents)
+    _push_document_undo()
+    if upload_mode in ("replace", "open"):
+        cad_document.parts.clear()
+        cad_document._part_counter = 0
+        _part_occ_shapes.clear()
+        cad_document.selection.set_selection(None)
+        cad_document.journal.undo_stack.clear()
+        cad_document.journal.redo_stack.clear()
+        cad_document.metadata.title = stem
+    part = cad_document.add_part(
+        name=stem,
+        dimensions_mm=extents,
+        volume_cm3=float(result.volume_cm3),
+        surface_area_cm2=float(result.surface_area_cm2),
+        mesh_type="imported_mesh",
+        params={
+            "imported_mesh": True,
+            "source_filename": os.path.basename(filename),
+            "source_format": ext,
+            "bbox_min": list(result.bbox_min),
+            "bbox_max": list(result.bbox_max),
+        },
+        position_mm=[0.0, 0.0, 0.0],
+    )
+    part.mesh_vertices = vertices.copy()
+    part.mesh_indices = indices.copy()
+    occ_shape = (result.metadata or {}).get("occ_shape")
+    if occ_shape is not None:
+        _part_occ_shapes[part.part_id] = occ_shape
+
+    _set_job_progress(job_id, "Streaming to viewport", f"{len(vertices):,} vertices", 98)
+    combined_vertices, combined_indices = cad_document.get_combined_geometry()
+    await stream_server.broadcast_geometry(combined_vertices, combined_indices)
+    _set_job_progress(job_id, "Complete", f"Loaded {len(vertices):,} vertices", 100, done=True)
+
+    return jsonify({
+        "status": "success",
+        "filename": filename,
+        "mode": "open" if upload_mode in ("replace", "open") else "import",
+        "part_id": part.part_id,
+        "vertex_count": len(vertices),
+        "index_count": len(indices),
+        "volume_cm3": result.volume_cm3,
+        "surface_area_cm2": result.surface_area_cm2,
+        "document": cad_document.to_dict(),
+        "parts_geometry": cad_document.get_parts_geometry_manifest(),
+    })
+
+
+@app.route("/api/importers/occt/batch", methods=["POST"])
+async def import_occt_batch():
+    """Import multiple CAD/mesh files as one document operation and one viewport update."""
+    files = await request.files
+    form = await request.form
+    selected = files.getlist("files") or files.getlist("file")
+    job_id = (form.get("job_id") or "").strip()
+    if not selected:
+        return jsonify({"error": "No files were selected for batch import"}), 400
+    if (form.get("mode") or "import").lower() not in {"import", "add"}:
+        return jsonify({"error": "Batch import only supports adding parts; use Open for a single-file document replacement"}), 400
+
+    staged = []
+    errors = []
+    total = len(selected)
+    for index, file_obj in enumerate(selected, start=1):
+        filename = os.path.basename(file_obj.filename or f"part_{index}.step")
+        try:
+            content = file_obj.read()
+            if not content:
+                raise ValueError("File is empty")
+            ext = os.path.splitext(filename)[1].lower()
+            importer = get_importer_for_extension(ext)
+            pct = int(((index - 1) / total) * 80) + 3
+            _set_job_progress(job_id, "Batch import", f"Reading {index}/{total}: {filename}", pct)
+
+            def _pcb(stage, detail="", part_pct=0, *, _index=index, _name=filename):
+                overall = int(((_index - 1) + max(0, min(100, int(part_pct))) / 100) / total * 80) + 3
+                _set_job_progress(job_id, stage, f"{_name}: {detail}" if detail else _name, overall)
+
+            result = await asyncio.to_thread(
+                importer.import_bytes, content, filename=filename, progress_cb=_pcb
+            )
+            vertices = np.ascontiguousarray(result.vertices, dtype=np.float32)
+            indices = np.ascontiguousarray(result.indices, dtype=np.uint32).reshape(-1)
+            if vertices.ndim != 2 or vertices.shape[1] != 8:
+                raise ValueError(f"Invalid vertex shape: {vertices.shape}; expected (N, 8)")
+            if not len(vertices) or not len(indices):
+                raise ValueError("The file did not contain a renderable triangle mesh")
+            if len(indices) % 3:
+                raise ValueError("Importer returned an index count not divisible by three")
+            if not np.isfinite(vertices).all():
+                raise ValueError("Importer returned non-finite vertex values")
+            if int(indices.max()) >= len(vertices):
+                raise ValueError("Importer returned out-of-range triangle indices")
+            staged.append((filename, ext, result, vertices, indices))
+        except Exception as exc:
+            errors.append({"filename": filename, "error": str(exc)})
+            app.logger.warning("Batch import failed for %s: %s", filename, exc)
+
+    if not staged:
+        _set_job_progress(job_id, "Batch import failed", f"0 of {total} files imported", 100, done=True, error="; ".join(x["error"] for x in errors))
+        return jsonify({"status": "error", "error": "No selected files could be imported", "errors": errors}), 422
+
+    # One undo snapshot for the entire batch, and one geometry broadcast after all parts exist.
+    _push_document_undo()
+    added = []
+    total_vertices = 0
+    total_indices = 0
+    for filename, ext, result, vertices, indices in staged:
+        stem = os.path.splitext(os.path.basename(filename))[0] or "Imported Part"
+        extents = tuple(float(x) for x in result.extents)
+        part = cad_document.add_part(
+            name=stem,
+            dimensions_mm=extents,
+            volume_cm3=float(result.volume_cm3),
+            surface_area_cm2=float(result.surface_area_cm2),
+            mesh_type="imported_mesh",
+            params={
+                "imported_mesh": True,
+                "source_filename": os.path.basename(filename),
+                "source_format": ext,
+                "bbox_min": list(result.bbox_min),
+                "bbox_max": list(result.bbox_max),
+                "batch_import": True,
+            },
+            position_mm=[0.0, 0.0, 0.0],
+        )
+        part.mesh_vertices = vertices.copy()
+        part.mesh_indices = indices.copy()
+        occ_shape = (result.metadata or {}).get("occ_shape")
+        if occ_shape is not None:
+            _part_occ_shapes[part.part_id] = occ_shape
+        added.append({
+            "part_id": part.part_id,
+            "name": part.name,
+            "filename": filename,
+            "vertex_count": int(len(vertices)),
+            "index_count": int(len(indices)),
+        })
+        total_vertices += int(len(vertices))
+        total_indices += int(len(indices))
+
+    _set_job_progress(job_id, "Streaming batch to viewport", f"{len(added)} part(s), {total_vertices:,} vertices", 96)
+    combined_vertices, combined_indices = cad_document.get_combined_geometry()
+    await stream_server.broadcast_geometry(combined_vertices, combined_indices)
+    _set_job_progress(job_id, "Complete", f"Imported {len(added)} of {total} selected files", 100, done=True, error=None)
+
+    response = _document_response(
+        status="partial" if errors else "success",
+        filename=f"{len(added)} parts",
+        mode="import",
+        part_id=added[-1]["part_id"],
+        part_ids=[item["part_id"] for item in added],
+        added=added,
+        errors=errors,
+        vertex_count=total_vertices,
+        index_count=total_indices,
+    )
+    return jsonify(response), 200
+
+
+@app.route("/api/importers/chunk", methods=["POST"])
+async def import_chunked_upload():
+    """
+    Reliable chunked upload endpoint for 500 MB+ CAD/mesh files.
+    Appends each chunk directly to disk (low RAM), and parses on the final chunk.
+    """
+    import re as _re
+    form = await request.form
+    files = await request.files
+    upload_id = _re.sub(r"[^a-zA-Z0-9_-]", "", form.get("upload_id") or "")
+    job_id = _re.sub(r"[^a-zA-Z0-9_-]", "", form.get("job_id") or upload_id)
+    filename = os.path.basename(form.get("filename") or "upload.step")
+    upload_mode = (form.get("mode") or "import").lower()
+    chunk_index = int(form.get("chunk_index") or 0)
+    total_chunks = int(form.get("total_chunks") or 1)
+    chunk_file = files.get("chunk")
+
+    if not upload_id or not chunk_file:
+        return jsonify({"error": "Missing upload_id or chunk payload"}), 400
+
+    part_path = os.path.join(UPLOAD_TMP_DIR, f"{upload_id}.part")
+    mode = "wb" if chunk_index == 0 else "ab"
+    chunk_bytes = chunk_file.read()
+    with open(part_path, mode) as out_f:
+        out_f.write(chunk_bytes)
+
+    _set_job_progress(job_id, "Uploading chunks", f"{chunk_index + 1}/{total_chunks} ({filename})", int(100 * (chunk_index + 1) / total_chunks))
+    if chunk_index + 1 < total_chunks:
+        return jsonify({
+            "status": "chunk_received",
+            "upload_id": upload_id,
+            "chunk_index": chunk_index,
+            "total_chunks": total_chunks,
+        })
+
+    # Final chunk received -> ingest off event loop and remove temp file
+    try:
+        with open(part_path, "rb") as in_f:
+            full_bytes = in_f.read()
+        _set_job_progress(job_id, "Assembling file on disk", filename, 2)
+        return await _ingest_file_bytes(full_bytes, filename, upload_mode=upload_mode, job_id=job_id)
+    finally:
+        if os.path.exists(part_path):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+
+
+@app.route("/api/convert/step", methods=["POST"])
+@app.route("/api/importers/occt", methods=["POST"])
+async def import_occt_upload():
+    """Import a CAD/mesh file into the document, optionally replacing it for Open."""
+    files = await request.files
+    form = await request.form
+    upload_mode = (form.get("mode") or request.args.get("mode") or "import").lower()
+    file_obj = files.get("file")
+    if file_obj:
+        content = file_obj.read()
+        filename = file_obj.filename or "upload.step"
+    elif request.data or (await request.get_data()):
+        content = await request.get_data()
+        filename = request.args.get("filename", "upload.step")
+    else:
+        return jsonify({"error": "No file or data uploaded"}), 400
+    job_id = (form.get("job_id") or request.args.get("job_id") or "").strip()
+    return await _ingest_file_bytes(content, filename, upload_mode=upload_mode, job_id=job_id)
+
+
+@app.route("/api/dissolve/coplanar", methods=["POST"])
+async def dissolve_coplanar_route():
+    """Computes planar N-Gon boundary loops to remove internal triangle diagonals."""
+    data = await request.get_json() or {}
+    raw_verts = data.get("vertices", [])
+    raw_indices = data.get("indices", [])
+    verts_np = np.array(raw_verts, dtype=np.float32)
+    tris_np = np.array(raw_indices, dtype=np.uint32).reshape((-1, 3)) if raw_indices else np.zeros((0, 3), dtype=np.uint32)
+    results = dissolve_coplanar_triangles(verts_np, tris_np)
+    return jsonify({"status": "success", "planar_faces": results, "count": len(results)})
+
+
+
+
+
+
+EXPORT_TMP_DIR = os.path.join("/tmp", "gp3d_exports")
+os.makedirs(EXPORT_TMP_DIR, exist_ok=True)
+
+
+@app.route("/api/export/start", methods=["POST"])
+async def start_step_export_job():
+    """
+    Starts a background, disk-backed STEP export job and immediately returns job_id.
+    Prevents HTTP timeouts and keeps RAM flat for 500 MB+ exports.
+    """
+    import re as _re
+    import time as _t
+
+    data = await request.get_json() or {}
+    raw_job = data.get("job_id") or f"exp_{int(_t.time() * 1000)}"
+    job_id = _re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_job))
+    part_id = data.get("part_id")
+    part_ids = data.get("part_ids") or []
+    scope = (data.get("scope") or ("part" if (part_id or part_ids) else "assembly")).lower()
+    raw_name = (data.get("filename") or "").strip()
+
+    if scope == "assembly":
+        export_parts = [p for p in cad_document.parts.values() if p.visible]
+        base_name = raw_name or cad_document.metadata.title or "Assembly_Main"
+    elif part_ids:
+        export_parts = [cad_document.parts[pid] for pid in part_ids if pid in cad_document.parts]
+        base_name = raw_name or (export_parts[0].name if len(export_parts) == 1 else "Selected_Assembly")
+    elif part_id and part_id in cad_document.parts:
+        export_parts = [cad_document.parts[part_id]]
+        base_name = raw_name or export_parts[0].name or "model"
+    else:
+        export_parts = [p for p in cad_document.parts.values() if p.visible]
+        base_name = raw_name or cad_document.metadata.title or "GeoParametric3D_Document"
+
+    if not export_parts:
+        return jsonify({"error": "No parts selected or visible to export"}), 422
+
+    # Snapshot mesh arrays on the event loop before handing off to background thread
+    snapshots = []
+    for p in export_parts:
+        pv, pi = p.generate_mesh()
+        if len(pv) == 0:
+            continue
+        snapshots.append((
+            p.part_id,
+            p.name,
+            pv.copy(),
+            pi.copy(),
+            _part_occ_shapes.get(p.part_id),
+        ))
+
+    if not snapshots:
+        return jsonify({"error": "No geometry available to export"}), 422
+
+    safe_name = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in base_name).strip("_") or "model"
+    out_path = os.path.join(EXPORT_TMP_DIR, f"{job_id}.step")
+    total_verts = sum(len(s[2]) for s in snapshots)
+
+    _set_job_progress(
+        job_id,
+        "Preparing STEP export",
+        f"{len(snapshots)} part(s), {total_verts:,} vertices",
+        2,
+    )
+
+    def _run_to_disk():
+        from src.importers.occt_importer import (
+            _load_occt_bindings,
+            export_shape_to_step_bytes,
+            build_step_from_mesh_to_file,
+            write_step_ap242_to_file,
+        )
+
+        def _pcb(stage, detail="", pct=0):
+            _set_job_progress(job_id, stage, detail, pct)
+
+        if len(snapshots) == 1:
+            pid, pname, pv, pi, occ_shape = snapshots[0]
+            if occ_shape is not None:
+                _pcb("Using lossless B-Rep shape", pname, 10)
+                _, occ = _load_occt_bindings()
+                writer = occ["STEPControl_Writer"]()
+                writer.Transfer(occ_shape, occ["STEPControl_AsIs"])
+                status = writer.Write(out_path)
+                if status != occ["IFSelect_RetDone"]:
+                    raise RuntimeError(f"STEPControl_Writer failed with status {status}")
+                return os.path.getsize(out_path)
+            return build_step_from_mesh_to_file(pv, pi, out_path, name=safe_name, progress_cb=_pcb)
+
+        backend, occ = _load_occt_bindings()
+        if backend == "OCC.Core":
+            from OCC.Core.BRep import BRep_Builder
+            from OCC.Core.TopoDS import TopoDS_Compound
+            from OCC.Core.gp import gp_Pnt, gp_Dir, gp_Pln
+            from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeFace
+        else:
+            from OCP.BRep import BRep_Builder
+            from OCP.TopoDS import TopoDS_Compound
+            from OCP.gp import gp_Pnt, gp_Dir, gp_Pln
+            from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeFace
+        from src.core.sdf import dissolve_coplanar_triangles
+
+        builder = BRep_Builder()
+        compound = TopoDS_Compound()
+        builder.MakeCompound(compound)
+        added_any = False
+        n_parts = len(snapshots)
+
+        for p_idx, (pid, pname, pv, pi, occ_shape) in enumerate(snapshots):
+            base_pct = int(5 + 75 * (p_idx / n_parts))
+            span_pct = max(1, int(75 / n_parts))
+            if occ_shape is not None:
+                _pcb(f"[{p_idx + 1}/{n_parts}] Adding B-Rep solid", pname, base_pct + span_pct // 2)
+                builder.Add(compound, occ_shape)
+                added_any = True
+                continue
+            ptris = pi.reshape((-1, 3)) if len(pi) >= 3 else np.arange(len(pv) - (len(pv) % 3), dtype=np.uint32).reshape((-1, 3))
+
+            def _part_pcb(stage, detail="", pct=0, _bp=base_pct, _sp=span_pct, _pi=p_idx, _pn=pname):
+                mapped = _bp + int((_sp * 0.65) * (max(0, min(100, pct)) / 100.0))
+                _pcb(f"[{_pi + 1}/{n_parts}] {_pn}: {stage}", detail, mapped)
+
+            ngons = dissolve_coplanar_triangles(pv, ptris, progress_cb=_part_pcb)
+            total_ng = len(ngons)
+            for idx_ng, ng in enumerate(ngons, start=1):
+                outer_pts = ng.get("outer") or []
+                if len(outer_pts) < 3:
+                    continue
+                poly = BRepBuilderAPI_MakePolygon()
+                prev = None
+                added_pts = 0
+                for pt in outer_pts:
+                    gp_p = gp_Pnt(float(pt[0]), float(pt[1]), float(pt[2]))
+                    if prev is None or not gp_p.IsEqual(prev, 1e-6):
+                        poly.Add(gp_p)
+                        prev = gp_p
+                        added_pts += 1
+                if added_pts < 3:
+                    continue
+                poly.Close()
+                if not poly.IsDone():
+                    continue
+                owire = poly.Wire()
+                nx, ny, nz = ng.get("normal", [0.0, 0.0, 1.0])
+                orig = outer_pts[0]
+                plane = gp_Pln(gp_Pnt(float(orig[0]), float(orig[1]), float(orig[2])), gp_Dir(float(nx), float(ny), float(nz)))
+                fm = BRepBuilderAPI_MakeFace(plane, owire, True)
+                if not fm.IsDone():
+                    fm = BRepBuilderAPI_MakeFace(owire, True)
+                if fm.IsDone():
+                    for hpts in ng.get("inner") or []:
+                        if len(hpts) < 3:
+                            continue
+                        hpoly = BRepBuilderAPI_MakePolygon()
+                        hprev = None
+                        hcnt = 0
+                        for hpt in hpts:
+                            gp_hp = gp_Pnt(float(hpt[0]), float(hpt[1]), float(hpt[2]))
+                            if hprev is None or not gp_hp.IsEqual(hprev, 1e-6):
+                                hpoly.Add(gp_hp)
+                                hprev = gp_hp
+                                hcnt += 1
+                        if hcnt >= 3:
+                            hpoly.Close()
+                            if hpoly.IsDone():
+                                try:
+                                    fm.Add(hpoly.Wire())
+                                except Exception:
+                                    pass
+                    builder.Add(compound, fm.Face())
+                    added_any = True
+                if total_ng > 0 and (idx_ng % max(1, total_ng // 10) == 0 or idx_ng == total_ng):
+                    face_pct = base_pct + int(_sp * (0.65 + 0.35 * (idx_ng / total_ng)))
+                    _pcb(f"[{p_idx + 1}/{n_parts}] {pname}: Building faces", f"{idx_ng:,} / {total_ng:,}", face_pct)
+
+        if added_any:
+            _pcb("Writing ISO-10303-21 STEP file", "Serializing compound to disk", 88)
+            writer = occ["STEPControl_Writer"]()
+            writer.Transfer(compound, occ["STEPControl_AsIs"])
+            status = writer.Write(out_path)
+            if status != occ["IFSelect_RetDone"]:
+                raise RuntimeError(f"STEPControl_Writer failed with status {status}")
+            return os.path.getsize(out_path)
+
+        all_v, all_i = [], []
+        v_off = 0
+        for _, _, pv, pi, _ in snapshots:
+            all_v.append(pv)
+            if len(pi) > 0:
+                all_i.append(pi + v_off)
+            v_off += len(pv)
+        verts = np.vstack(all_v).astype(np.float32)
+        indices = np.concatenate(all_i).astype(np.uint32) if all_i else np.zeros(0, dtype=np.uint32)
+        return write_step_ap242_to_file(verts, indices, out_path, name=safe_name, progress_cb=_pcb)
+
+    async def _run_in_subprocess() -> int:
+        import json as _json
+        import multiprocessing as _mp
+        import queue as _queue
+        import shutil as _shutil
+        from src.server.job_workers import step_export_worker
+
+        tmp_job_dir = os.path.join(EXPORT_TMP_DIR, f"_work_{job_id}")
+        os.makedirs(tmp_job_dir, exist_ok=True)
+        try:
+            manifest = []
+            for p_idx, (pid, pname, pv, pi, occ_shape) in enumerate(snapshots):
+                v_path = os.path.join(tmp_job_dir, f"p{p_idx}_v.npy")
+                i_path = os.path.join(tmp_job_dir, f"p{p_idx}_i.npy")
+                np.save(v_path, pv)
+                np.save(i_path, pi)
+                raw_step_path = None
+                if occ_shape is not None:
+                    try:
+                        from src.importers.occt_importer import _load_occt_bindings
+                        _, occ = _load_occt_bindings()
+                        cand = os.path.join(tmp_job_dir, f"p{p_idx}.step")
+                        w = occ["STEPControl_Writer"]()
+                        w.Transfer(occ_shape, occ["STEPControl_AsIs"])
+                        if w.Write(cand) == occ["IFSelect_RetDone"]:
+                            raw_step_path = cand
+                    except Exception:
+                        raw_step_path = None
+                manifest.append({
+                    "part_id": pid,
+                    "name": pname,
+                    "verts_path": v_path,
+                    "idx_path": i_path,
+                    "raw_step_path": raw_step_path,
+                })
+
+            manifest_path = os.path.join(tmp_job_dir, "manifest.json")
+            with open(manifest_path, "w", encoding="utf-8") as mf:
+                _json.dump(manifest, mf)
+
+            ctx = _mp.get_context("spawn")
+            pq = ctx.Queue()
+            proc = ctx.Process(
+                target=step_export_worker,
+                args=(manifest_path, out_path, safe_name, pq),
+                daemon=True,
+            )
+            proc.start()
+
+            file_size = None
+            err_msg = None
+            while proc.is_alive() or not pq.empty():
+                try:
+                    msg = pq.get_nowait()
+                    kind = msg[0]
+                    if kind == "progress":
+                        _, stage, detail, pct = msg
+                        _set_job_progress(job_id, stage, detail, pct)
+                    elif kind == "done":
+                        file_size = int(msg[1])
+                    elif kind == "error":
+                        err_msg = str(msg[2])
+                except _queue.Empty:
+                    await asyncio.sleep(0.1)
+
+            proc.join(timeout=2.0)
+            if err_msg:
+                raise RuntimeError(err_msg)
+            if file_size is None:
+                if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+                    file_size = os.path.getsize(out_path)
+                else:
+                    raise RuntimeError(f"Export subprocess exited (code {proc.exitcode}) without output")
+            return file_size
+        finally:
+            _shutil.rmtree(tmp_job_dir, ignore_errors=True)
+
+    async def _bg_worker():
+        try:
+            try:
+                file_size = await _run_in_subprocess()
+            except Exception as sub_exc:
+                app.logger.warning(f"Subprocess STEP export fell back to thread ({job_id}): {sub_exc}")
+                file_size = await asyncio.to_thread(_run_to_disk)
+
+            entry = _import_jobs.get(job_id) or {"history": []}
+            entry["download_url"] = f"/api/export/download/{job_id}"
+            entry["filename"] = f"{safe_name}.step"
+            entry["file_size"] = int(file_size)
+            _import_jobs[job_id] = entry
+            _set_job_progress(
+                job_id,
+                "Ready to download",
+                f"{safe_name}.step ({file_size / 1048576:.2f} MB)",
+                100,
+                done=True,
+            )
+        except Exception as exc:
+            _set_job_progress(job_id, "STEP export failed", str(exc), 0, done=True, error=str(exc))
+            app.logger.warning(f"Background STEP export failed ({job_id}): {exc}")
+
+    asyncio.create_task(_bg_worker())
+    return jsonify({"status": "started", "job_id": job_id, "filename": f"{safe_name}.step"}), 202
+
+
+@app.route("/api/export/download/<job_id>", methods=["GET"])
+async def download_exported_step(job_id: str):
+    """
+    Chunked streaming download endpoint for disk-backed STEP exports.
+    Supports HTTP Range (206 Partial Content) for resumable large downloads.
+    """
+    import re as _re
+    from quart import Response
+
+    safe_job = _re.sub(r"[^a-zA-Z0-9_-]", "", job_id)
+    file_path = os.path.join(EXPORT_TMP_DIR, f"{safe_job}.step")
+    if not os.path.exists(file_path):
+        return jsonify({"error": "Export file not found or expired"}), 404
+
+    meta = _import_jobs.get(safe_job) or {}
+    dl_name = meta.get("filename") or f"{safe_job}.step"
+    file_size = os.path.getsize(file_path)
+
+    start = 0
+    end = file_size - 1
+    status_code = 200
+    range_header = request.headers.get("Range")
+    if range_header and range_header.startswith("bytes="):
+        parts = range_header.replace("bytes=", "").split("-", 1)
+        try:
+            if parts[0]:
+                start = int(parts[0])
+            if len(parts) > 1 and parts[1]:
+                end = min(file_size - 1, int(parts[1]))
+            if start < file_size and start <= end:
+                status_code = 206
+        except ValueError:
+            start, end, status_code = 0, file_size - 1, 200
+
+    content_length = max(0, end - start + 1)
+    CHUNK = 4 * 1024 * 1024  # 4 MB streaming chunks
+
+    async def _file_stream():
+        remaining = content_length
+        with open(file_path, "rb") as f:
+            f.seek(start)
+            while remaining > 0:
+                data = f.read(min(CHUNK, remaining))
+                if not data:
+                    break
+                remaining -= len(data)
+                yield data
+
+    headers = {
+        "Content-Disposition": f'attachment; filename="{dl_name}"',
+        "Content-Length": str(content_length),
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+    }
+    if status_code == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+
+    return Response(_file_stream(), status=status_code, mimetype="application/step", headers=headers)
+
+
+@app.route("/api/export", methods=["POST"])
+async def export_model_route():
+    """Server-side export for active part or whole assembly (STL, OBJ, XBF, GCODE, STEP)."""
+    from quart import Response
+    import struct as _struct
+    from src.server.stream_encoder import StreamEncoder, FormatType as _StreamFmt
+
+    data = await request.get_json() or {}
+    fmt = (data.get("format") or "XBF").upper().strip()
+    part_id = data.get("part_id")
+    part_ids = data.get("part_ids") or []
+    scope = (data.get("scope") or ("part" if (part_id or part_ids) else "assembly")).lower()
+    raw_name = (data.get("filename") or "").strip()
+
+    if scope == "assembly":
+        export_parts = [p for p in cad_document.parts.values() if p.visible]
+        base_name = raw_name or cad_document.metadata.title or "Assembly_Main"
+    elif part_ids:
+        export_parts = [cad_document.parts[pid] for pid in part_ids if pid in cad_document.parts]
+        base_name = raw_name or (export_parts[0].name if len(export_parts) == 1 else "Selected_Assembly")
+    elif part_id and part_id in cad_document.parts:
+        export_parts = [cad_document.parts[part_id]]
+        base_name = raw_name or export_parts[0].name or "model"
+    else:
+        export_parts = [p for p in cad_document.parts.values() if p.visible]
+        base_name = raw_name or cad_document.metadata.title or "GeoParametric3D_Document"
+
+    if not export_parts:
+        return jsonify({"error": "No parts selected or visible to export"}), 422
+
+    # Combine meshes for STL/OBJ/XBF/GCODE or fallback
+    all_v, all_i = [], []
+    v_off = 0
+    for p in export_parts:
+        pv, pi = p.generate_mesh()
+        if len(pv) == 0:
+            continue
+        all_v.append(pv)
+        if len(pi) > 0:
+            all_i.append(pi + v_off)
+        v_off += len(pv)
+    verts = np.vstack(all_v).astype(np.float32) if all_v else np.zeros((0, 8), dtype=np.float32)
+    indices = np.concatenate(all_i).astype(np.uint32) if all_i else np.zeros(0, dtype=np.uint32)
+
+    safe_name = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in base_name).strip("_") or "model"
+    if len(verts) == 0:
+        return jsonify({"error": "No geometry available to export"}), 422
+
+    if fmt in ("STEP", "STP"):
+        job_id = str(data.get("job_id") or "").strip()
+        try:
+            from src.importers.occt_importer import (
+                _load_occt_bindings,
+                export_shape_to_step_bytes,
+                build_step_from_mesh,
+                _write_step_ap242_tessellated,
+            )
+
+            _set_job_progress(
+                job_id,
+                "Preparing STEP export",
+                f"{len(export_parts)} part(s), {len(verts):,} vertices",
+                2,
+            )
+
+            def _pcb(stage, detail="", pct=0):
+                _set_job_progress(job_id, stage, detail, pct)
+
+            def _run_step_export():
+                if len(export_parts) == 1:
+                    p = export_parts[0]
+                    occ_shape = _part_occ_shapes.get(p.part_id)
+                    if occ_shape is not None:
+                        _pcb("Using lossless B-Rep shape", p.name, 10)
+                        return export_shape_to_step_bytes(occ_shape, progress_cb=_pcb)
+                    return build_step_from_mesh(verts, indices, progress_cb=_pcb)
+
+                backend, _ = _load_occt_bindings()
+                if backend == "OCC.Core":
+                    from OCC.Core.BRep import BRep_Builder
+                    from OCC.Core.TopoDS import TopoDS_Compound
+                    from OCC.Core.gp import gp_Pnt, gp_Dir, gp_Pln
+                    from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeFace
+                else:
+                    from OCP.BRep import BRep_Builder
+                    from OCP.TopoDS import TopoDS_Compound
+                    from OCP.gp import gp_Pnt, gp_Dir, gp_Pln
+                    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeFace
+                from src.core.sdf import dissolve_coplanar_triangles
+
+                builder = BRep_Builder()
+                compound = TopoDS_Compound()
+                builder.MakeCompound(compound)
+                added_any = False
+                n_parts = len(export_parts)
+
+                for p_idx, p in enumerate(export_parts):
+                    base_pct = int(5 + 75 * (p_idx / n_parts))
+                    span_pct = max(1, int(75 / n_parts))
+                    occ_shape = _part_occ_shapes.get(p.part_id)
+                    if occ_shape is not None:
+                        _pcb(f"[{p_idx + 1}/{n_parts}] Adding B-Rep solid", p.name, base_pct + span_pct // 2)
+                        builder.Add(compound, occ_shape)
+                        added_any = True
+                        continue
+                    pv, pi = p.generate_mesh()
+                    if len(pv) == 0:
+                        continue
+                    ptris = pi.reshape((-1, 3)) if len(pi) >= 3 else np.arange(len(pv) - (len(pv) % 3), dtype=np.uint32).reshape((-1, 3))
+
+                    def _part_pcb(stage, detail="", pct=0, _bp=base_pct, _sp=span_pct, _pi=p_idx, _pn=p.name):
+                        mapped = _bp + int((_sp * 0.65) * (max(0, min(100, pct)) / 100.0))
+                        _pcb(f"[{_pi + 1}/{n_parts}] {_pn}: {stage}", detail, mapped)
+
+                    ngons = dissolve_coplanar_triangles(pv, ptris, progress_cb=_part_pcb)
+                    total_ng = len(ngons)
+                    for idx_ng, ng in enumerate(ngons, start=1):
+                        outer_pts = ng.get("outer") or []
+                        if len(outer_pts) < 3:
+                            continue
+                        poly = BRepBuilderAPI_MakePolygon()
+                        prev = None
+                        added_pts = 0
+                        for pt in outer_pts:
+                            gp_p = gp_Pnt(float(pt[0]), float(pt[1]), float(pt[2]))
+                            if prev is None or not gp_p.IsEqual(prev, 1e-6):
+                                poly.Add(gp_p)
+                                prev = gp_p
+                                added_pts += 1
+                        if added_pts < 3:
+                            continue
+                        poly.Close()
+                        if not poly.IsDone():
+                            continue
+                        owire = poly.Wire()
+                        nx, ny, nz = ng.get("normal", [0.0, 0.0, 1.0])
+                        orig = outer_pts[0]
+                        plane = gp_Pln(gp_Pnt(float(orig[0]), float(orig[1]), float(orig[2])), gp_Dir(float(nx), float(ny), float(nz)))
+                        fm = BRepBuilderAPI_MakeFace(plane, owire, True)
+                        if not fm.IsDone():
+                            fm = BRepBuilderAPI_MakeFace(owire, True)
+                        if fm.IsDone():
+                            for hpts in ng.get("inner") or []:
+                                if len(hpts) < 3:
+                                    continue
+                                hpoly = BRepBuilderAPI_MakePolygon()
+                                hprev = None
+                                hcnt = 0
+                                for hpt in hpts:
+                                    gp_hp = gp_Pnt(float(hpt[0]), float(hpt[1]), float(hpt[2]))
+                                    if hprev is None or not gp_hp.IsEqual(hprev, 1e-6):
+                                        hpoly.Add(gp_hp)
+                                        hprev = gp_hp
+                                        hcnt += 1
+                                if hcnt >= 3:
+                                    hpoly.Close()
+                                    if hpoly.IsDone():
+                                        try:
+                                            fm.Add(hpoly.Wire())
+                                        except Exception:
+                                            pass
+                            builder.Add(compound, fm.Face())
+                            added_any = True
+                        if total_ng > 0 and (idx_ng % max(1, total_ng // 10) == 0 or idx_ng == total_ng):
+                            face_pct = base_pct + int(_sp * (0.65 + 0.35 * (idx_ng / total_ng)))
+                            _pcb(f"[{p_idx + 1}/{n_parts}] {p.name}: Building faces", f"{idx_ng:,} / {total_ng:,}", face_pct)
+
+                if added_any:
+                    def _writer_pcb(stage, detail="", pct=0):
+                        _pcb(stage, detail, 80 + int(0.17 * max(0, min(100, pct))))
+                    return export_shape_to_step_bytes(compound, progress_cb=_writer_pcb)
+                return _write_step_ap242_tessellated(verts, indices, progress_cb=_pcb)
+
+            payload = await asyncio.to_thread(_run_step_export)
+            _set_job_progress(
+                job_id,
+                "Complete",
+                f"{safe_name}.step ({len(payload)/1048576:.2f} MB)",
+                100,
+                done=True,
+            )
+            return Response(payload, mimetype="application/step", headers={"Content-Disposition": f'attachment; filename="{safe_name}.step"'})
+        except Exception as exc:
+            _set_job_progress(job_id, "STEP export failed", str(exc), 0, done=True, error=str(exc))
+            app.logger.warning(f"STEP export failed: {exc}")
+            return jsonify({"error": f"STEP export failed: {exc}"}), 422
+
+    if fmt == "STL":
+        tris = indices.reshape((-1, 3)) if len(indices) >= 3 else np.arange(len(verts) - (len(verts) % 3), dtype=np.uint32).reshape((-1, 3))
+        header = b"GeoParametric3D Binary STL Export".ljust(80, b"\x00")
+        chunks = [header, _struct.pack("<I", len(tris))]
+        pos = verts[:, 0:3]
+        nrm = verts[:, 3:6]
+        for t in tris:
+            n = nrm[t[0]]
+            v0, v1, v2 = pos[t[0]], pos[t[1]], pos[t[2]]
+            chunks.append(_struct.pack("<12fH", n[0], n[1], n[2], v0[0], v0[1], v0[2], v1[0], v1[1], v1[2], v2[0], v2[1], v2[2], 0))
+        payload = b"".join(chunks)
+        return Response(payload, mimetype="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{safe_name}.stl"'})
+
+    if fmt == "OBJ":
+        lines = ["# GeoParametric3D Wavefront OBJ Export", f"# Vertices: {len(verts)}", ""]
+        for row in verts:
+            lines.append(f"v {row[0]:.4f} {row[1]:.4f} {row[2]:.4f}")
+        for row in verts:
+            lines.append(f"vn {row[3]:.4f} {row[4]:.4f} {row[5]:.4f}")
+        for row in verts:
+            lines.append(f"vt {row[6]:.4f} {row[7]:.4f}")
+        if len(indices) >= 3:
+            for t in indices.reshape((-1, 3)):
+                i0, i1, i2 = int(t[0]) + 1, int(t[1]) + 1, int(t[2]) + 1
+                lines.append(f"f {i0}/{i0}/{i0} {i1}/{i1}/{i1} {i2}/{i2}/{i2}")
+        payload = ("\n".join(lines) + "\n").encode("utf-8")
+        return Response(payload, mimetype="text/plain; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{safe_name}.obj"'})
+
+    if fmt == "XBF":
+        payload = StreamEncoder.encode_full_sync(verts, indices, _StreamFmt.NATIVE_XBF)
+        return Response(payload, mimetype="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{safe_name}.xbf"'})
+
+    if fmt in ("GCODE", "NGC"):
+        lines = [
+            "(GeoParametric3D LinuxCNC RS-274 Post-Processor)",
+            "G21 (Metric Units mm)",
+            "G90 (Absolute Distance Mode)",
+            "G17 (XY Plane Selection)",
+            "G00 Z10.000 (Safe Clearance Plane)",
+            "S8000 M03 (Spindle CW 8000 RPM)",
+            "F1200 (Feedrate 1200 mm/min)",
+            "",
+        ]
+        for row in verts[:100]:
+            lines.append(f"G01 X{row[0]:.3f} Y{row[1]:.3f} Z{row[2]:.3f}")
+        lines.extend(["", "G00 Z10.000", "M05 (Spindle Stop)", "M30 (End Program)", ""])
+        payload = "\n".join(lines).encode("utf-8")
+        return Response(payload, mimetype="text/plain; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{safe_name}.ngc"'})
+
+    return jsonify({"error": f"Unsupported export format: {fmt}"}), 400
+
+
+def run_workstation(host: str = "0.0.0.0", port: int = 5000):
+    """Launches the Hypercorn ASGI server binding to port 5000."""
+    config = Config()
+    config.bind = [f"{host}:{port}"]
+    config.use_reloader = False
+    config.accesslog = "-"
+    config.errorlog = "-"
+    asyncio.run(serve(app, config))
+
+
+if __name__ == "__main__":
+    run_workstation(host="0.0.0.0", port=5000)
