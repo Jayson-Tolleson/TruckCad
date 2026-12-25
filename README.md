@@ -8,8 +8,8 @@ It combines the uploaded GeoParametric3D v19 source snapshot, TruckCAD v1.1 GUI/
 Run as `jayson_tolleson` (or the normal owner of the application). **Do not run the installer with sudo.**
 
 ```bash
-unzip GeoParametric3D_TruckCAD_OneInstaller_v19_1_2.zip
-cd GeoParametric3D_TruckCAD_OneInstaller_v19_1_2
+unzip TruckCad.zip
+cd TruckCad
 ./install.sh
 ```
 
