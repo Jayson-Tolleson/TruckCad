@@ -1613,172 +1613,239 @@ async def run_cadquery_script():
 
 @app.route("/api/mesh/split", methods=["POST"])
 async def split_mesh_components():
-    """Split a selected part mesh into separate, registerable unfused connected components."""
-    import trimesh
+    """Split a selected part into separate, registerable B-Rep solids or unfused mesh shells (pure NumPy fallback, no trimesh required)."""
+    try:
+        data = await request.get_json(silent=True) or {}
+        part_id = data.get("part_id")
+        if not part_id and getattr(cad_document.selection, "primary_selection", None) is not None:
+            part_id = getattr(cad_document.selection.primary_selection, "parent_part_id", None)
+        if not part_id or part_id not in cad_document.parts:
+            part_id = next(iter(cad_document.parts.keys()), None)
+        if not part_id:
+            return jsonify({"status": "error", "error": "No part loaded to split."}), 400
 
-    data = await request.get_json(silent=True) or {}
-    part_id = data.get("part_id") or cad_document.selection.active_part_id
-    if not part_id or part_id not in cad_document.parts:
-        part_id = next(iter(cad_document.parts.keys()), None)
-    if not part_id:
-        return jsonify({"error": "No part loaded to split."}), 400
+        min_faces = max(1, int(data.get("min_faces", 4)))
+        hide_original = bool(data.get("hide_original", True))
 
-    min_faces = max(1, int(data.get("min_faces", 4)))
-    hide_original = bool(data.get("hide_original", True))
+        src_part = cad_document.parts[part_id]
+        verts, indices = src_part.generate_mesh()
+        verts = np.ascontiguousarray(verts, dtype=np.float32)
+        indices = np.ascontiguousarray(indices, dtype=np.uint32).reshape(-1)
+        if len(verts) == 0 or len(indices) < 3:
+            return jsonify({"status": "error", "error": f"Part '{src_part.name}' has no triangle mesh to split."}), 422
 
-    src_part = cad_document.parts[part_id]
-    verts, indices = src_part.generate_mesh()
-    verts = np.ascontiguousarray(verts, dtype=np.float32)
-    indices = np.ascontiguousarray(indices, dtype=np.uint32).reshape(-1)
-    if len(verts) == 0 or len(indices) < 3:
-        return jsonify({"error": f"Part '{src_part.name}' has no triangle mesh to split."}), 422
+        def _compute_normals_and_area(pos: np.ndarray, faces: np.ndarray):
+            v0 = pos[faces[:, 0]]
+            v1 = pos[faces[:, 1]]
+            v2 = pos[faces[:, 2]]
+            fn = np.cross(v1 - v0, v2 - v0)
+            area_mm2 = 0.5 * float(np.linalg.norm(fn, axis=1).sum())
+            vn = np.zeros_like(pos, dtype=np.float32)
+            np.add.at(vn, faces[:, 0], fn)
+            np.add.at(vn, faces[:, 1], fn)
+            np.add.at(vn, faces[:, 2], fn)
+            lens = np.linalg.norm(vn, axis=1, keepdims=True)
+            vn = np.divide(vn, np.where(lens > 1e-8, lens, 1.0))
+            return vn.astype(np.float32), area_mm2 / 100.0
 
-    def _do_split():
-        positions = np.ascontiguousarray(verts[:, :3], dtype=np.float64)
-        faces = indices.reshape((-1, 3))
-        tm = trimesh.Trimesh(vertices=positions, faces=faces, process=True)
-        comps = tm.split(only_watertight=False)
-        kept = [c for c in comps if len(c.faces) >= min_faces]
-        return len(comps), kept
+        def _make_component_tuple(pos: np.ndarray, faces: np.ndarray, existing_norm: np.ndarray | None = None):
+            pos = np.ascontiguousarray(pos, dtype=np.float32)
+            faces = np.ascontiguousarray(faces, dtype=np.uint32)
+            calc_norm, area_cm2 = _compute_normals_and_area(pos, faces)
+            norm = existing_norm if (existing_norm is not None and len(existing_norm) == len(pos)) else calc_norm
+            uv = np.zeros((len(pos), 2), dtype=np.float32)
+            interleaved = np.hstack([pos, norm, uv]).astype(np.float32)
+            return interleaved, faces.reshape(-1), area_cm2
 
-    def _try_brep_split():
-        occ_shape = _part_occ_shapes.get(part_id)
-        if occ_shape is None:
-            return None
-        try:
-            from OCP.TopExp import TopExp_Explorer
-            from OCP.TopAbs import TopAbs_SOLID
-            from OCP.BRepMesh import BRepMesh_IncrementalMesh
-            from OCP.BRep import BRep_Tool
-            from OCP.TopLoc import TopLoc_Location
-            from OCP.TopAbs import TopAbs_FACE
-            from OCP.TopoDS import TopoDS
-        except Exception:
-            return None
-        solids = []
-        exp = TopExp_Explorer(occ_shape, TopAbs_SOLID)
-        while exp.More():
-            solids.append(exp.Current())
-            exp.Next()
-        if len(solids) <= 1:
-            return None
-        extracted = []
-        for s_idx, solid in enumerate(solids, start=1):
-            BRepMesh_IncrementalMesh(solid, 0.5, False, 0.5, True)
-            s_verts = []
-            s_faces = []
-            v_off = 0
-            fexp = TopExp_Explorer(solid, TopAbs_FACE)
-            while fexp.More():
-                face = TopoDS.Face_s(fexp.Current())
-                loc = TopLoc_Location()
-                tri = BRep_Tool.Triangulation_s(face, loc)
-                if tri is not None and tri.NbTriangles() > 0:
-                    trsf = loc.Transformation()
-                    n_nodes = tri.NbNodes()
-                    for ni in range(1, n_nodes + 1):
-                        pt = tri.Node(ni).Transformed(trsf)
-                        s_verts.append((pt.X(), pt.Y(), pt.Z()))
-                    n_tris = tri.NbTriangles()
-                    for ti in range(1, n_tris + 1):
-                        t = tri.Triangle(ti)
-                        n1, n2, n3 = t.Get()
-                        s_faces.append((v_off + n1 - 1, v_off + n2 - 1, v_off + n3 - 1))
-                    v_off += n_nodes
-                fexp.Next()
-            if len(s_faces) >= min_faces and s_verts:
-                tm_s = trimesh.Trimesh(vertices=np.asarray(s_verts, dtype=np.float64), faces=np.asarray(s_faces, dtype=np.int64), process=True)
-                extracted.append((f"Solid_{s_idx:02d}", tm_s, solid))
-        if len(extracted) <= 1:
-            return None
-        return len(solids), extracted
+        def _numpy_connected_split():
+            positions = np.ascontiguousarray(verts[:, :3], dtype=np.float32)
+            normals = np.ascontiguousarray(verts[:, 3:6], dtype=np.float32)
+            faces = indices.reshape((-1, 3))
+            n_faces = len(faces)
+            if n_faces == 0:
+                return 0, []
 
-    brep_res = await asyncio.to_thread(_try_brep_split)
-    breakout_kind = "stl_shell"
-    comp_items = []
-    if brep_res is not None:
-        total_found, brep_extracted = brep_res
-        breakout_kind = "brep_solid"
-        comp_items = brep_extracted
-    else:
-        total_found, components = await asyncio.to_thread(_do_split)
-        comp_items = [(f"part{idx:02d}", comp, None) for idx, comp in enumerate(components, start=1)]
+            # Weld vertices rounded to 1e-3 mm so duplicate STL triangle vertices connect properly
+            rounded = np.round(positions * 1000.0).astype(np.int64)
+            _, weld_ids = np.unique(rounded, axis=0, return_inverse=True)
 
-    if len(comp_items) <= 1:
+            # Union-Find over faces via shared welded vertex ids
+            parent = list(range(n_faces))
+
+            def find(x):
+                while parent[x] != x:
+                    parent[x] = parent[parent[x]]
+                    x = parent[x]
+                return x
+
+            first_face_for_v: dict[int, int] = {}
+            f_weld = weld_ids[faces]
+            for fi in range(n_faces):
+                a, b, c = int(f_weld[fi, 0]), int(f_weld[fi, 1]), int(f_weld[fi, 2])
+                ra = find(fi)
+                for vid in (a, b, c):
+                    prev = first_face_for_v.get(vid)
+                    if prev is None:
+                        first_face_for_v[vid] = fi
+                    else:
+                        rb = find(prev)
+                        if ra != rb:
+                            parent[rb] = ra
+
+            groups: dict[int, list[int]] = {}
+            for fi in range(n_faces):
+                r = find(fi)
+                groups.setdefault(r, []).append(fi)
+
+            total_shells = len(groups)
+            kept = []
+            # Largest shells first for cleaner DAG ordering
+            for f_list in sorted(groups.values(), key=len, reverse=True):
+                if len(f_list) < min_faces:
+                    continue
+                sub_faces = faces[np.asarray(f_list, dtype=np.int64)]
+                used_v, remapped = np.unique(sub_faces.reshape(-1), return_inverse=True)
+                sub_pos = positions[used_v]
+                sub_norm = normals[used_v]
+                sub_idx = remapped.reshape((-1, 3)).astype(np.uint32)
+                kept.append(_make_component_tuple(sub_pos, sub_idx, sub_norm))
+            return total_shells, kept
+
+        def _try_brep_split():
+            occ_shape = _part_occ_shapes.get(part_id)
+            if occ_shape is None:
+                return None
+            try:
+                from OCP.TopExp import TopExp_Explorer
+                from OCP.TopAbs import TopAbs_SOLID, TopAbs_FACE
+                from OCP.BRepMesh import BRepMesh_IncrementalMesh
+                from OCP.BRep import BRep_Tool
+                from OCP.TopLoc import TopLoc_Location
+                from OCP.TopoDS import TopoDS
+            except Exception:
+                return None
+            try:
+                solids = []
+                exp = TopExp_Explorer(occ_shape, TopAbs_SOLID)
+                while exp.More():
+                    solids.append(exp.Current())
+                    exp.Next()
+                if len(solids) <= 1:
+                    return None
+                extracted = []
+                for s_idx, solid in enumerate(solids, start=1):
+                    BRepMesh_IncrementalMesh(solid, 0.5, False, 0.5, True)
+                    s_verts = []
+                    s_faces = []
+                    v_off = 0
+                    fexp = TopExp_Explorer(solid, TopAbs_FACE)
+                    while fexp.More():
+                        face = TopoDS.Face_s(fexp.Current()) if hasattr(TopoDS, "Face_s") else TopoDS.Face(fexp.Current())
+                        loc = TopLoc_Location()
+                        tri = BRep_Tool.Triangulation_s(face, loc) if hasattr(BRep_Tool, "Triangulation_s") else BRep_Tool.Triangulation(face, loc)
+                        if tri is not None and tri.NbTriangles() > 0:
+                            trsf = loc.Transformation()
+                            n_nodes = tri.NbNodes()
+                            for ni in range(1, n_nodes + 1):
+                                pt = tri.Node(ni).Transformed(trsf)
+                                s_verts.append((pt.X(), pt.Y(), pt.Z()))
+                            n_tris = tri.NbTriangles()
+                            for ti in range(1, n_tris + 1):
+                                t = tri.Triangle(ti)
+                                n1, n2, n3 = t.Get()
+                                s_faces.append((v_off + n1 - 1, v_off + n2 - 1, v_off + n3 - 1))
+                            v_off += n_nodes
+                        fexp.Next()
+                    if len(s_faces) >= min_faces and s_verts:
+                        comp_tup = _make_component_tuple(
+                            np.asarray(s_verts, dtype=np.float32),
+                            np.asarray(s_faces, dtype=np.uint32),
+                        )
+                        extracted.append((f"Solid_{s_idx:02d}", comp_tup, solid))
+                if len(extracted) <= 1:
+                    return None
+                return len(solids), extracted
+            except Exception as exc:
+                app.logger.warning("B-Rep split fallback to mesh split: %s", exc)
+                return None
+
+        brep_res = await asyncio.to_thread(_try_brep_split)
+        breakout_kind = "stl_shell"
+        comp_items = []
+        if brep_res is not None:
+            total_found, brep_extracted = brep_res
+            breakout_kind = "brep_solid"
+            comp_items = brep_extracted
+        else:
+            total_found, components = await asyncio.to_thread(_numpy_connected_split)
+            comp_items = [(f"part{idx:02d}", comp, None) for idx, comp in enumerate(components, start=1)]
+
+        if len(comp_items) <= 1:
+            return jsonify({
+                "status": "success",
+                "message": f"'{src_part.name}' is already a single connected solid/mesh ({total_found} shell(s) found).",
+                "split_count": 0,
+                "total_found": total_found,
+                "original_part_id": part_id,
+                "breakout_kind": breakout_kind,
+                "part_ids": [part_id],
+                "document": cad_document.to_dict(),
+                "parts_geometry": cad_document.get_parts_geometry_manifest(),
+            })
+
+        _push_document_undo()
+        created_ids = []
+        base_name = src_part.name or "Mesh"
+        src_fmt = str((src_part.params or {}).get("source_format") or ("brep" if breakout_kind == "brep_solid" else "stl"))
+        for idx, (label, (interleaved, comp_idx, area_cm2), occ_solid) in enumerate(comp_items, start=1):
+            comp_pos = interleaved[:, :3]
+            b_min = comp_pos.min(axis=0)
+            b_max = comp_pos.max(axis=0)
+            extents = tuple(float(max(x, 0.01)) for x in (b_max - b_min))
+            new_part = cad_document.add_part(
+                name=f"{base_name}_{label}",
+                dimensions_mm=extents,
+                volume_cm3=0.0,
+                surface_area_cm2=float(area_cm2),
+                mesh_type="imported_mesh",
+                params={
+                    "imported_mesh": True,
+                    "parent_part_id": part_id,
+                    "parent_part_name": base_name,
+                    "component_index": idx,
+                    "breakout_kind": breakout_kind,
+                    "source_format": src_fmt,
+                    "bbox_min": [float(v) for v in b_min],
+                    "bbox_max": [float(v) for v in b_max],
+                },
+                position_mm=[0.0, 0.0, 0.0],
+            )
+            new_part.mesh_vertices = interleaved
+            new_part.mesh_indices = comp_idx
+            if occ_solid is not None:
+                _part_occ_shapes[new_part.part_id] = occ_solid
+            created_ids.append(new_part.part_id)
+
+        if hide_original:
+            src_part.visible = False
+
+        combined_vertices, combined_indices = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(combined_vertices, combined_indices)
+        kind_label = "B-Rep solid(s)" if breakout_kind == "brep_solid" else "unfused mesh shell(s)"
         return jsonify({
             "status": "success",
-            "message": f"'{src_part.name}' is already a single connected solid/mesh ({total_found} shell(s) found).",
-            "split_count": 0,
+            "message": f"Broke out '{base_name}' into {len(created_ids)} {kind_label} ({total_found} total found).",
+            "split_count": len(created_ids),
             "total_found": total_found,
             "original_part_id": part_id,
             "breakout_kind": breakout_kind,
-            "part_ids": [part_id],
+            "part_ids": created_ids,
             "document": cad_document.to_dict(),
             "parts_geometry": cad_document.get_parts_geometry_manifest(),
         })
-
-    _push_document_undo()
-    created_ids = []
-    base_name = src_part.name or "Mesh"
-    src_fmt = str((src_part.params or {}).get("source_format") or ("brep" if breakout_kind == "brep_solid" else "stl"))
-    for idx, (label, comp, occ_solid) in enumerate(comp_items, start=1):
-        comp_pos = np.ascontiguousarray(comp.vertices, dtype=np.float32)
-        comp_norm = np.ascontiguousarray(comp.vertex_normals, dtype=np.float32)
-        comp_uv = np.zeros((len(comp_pos), 2), dtype=np.float32)
-        interleaved = np.hstack([comp_pos, comp_norm, comp_uv]).astype(np.float32)
-        comp_idx = np.ascontiguousarray(comp.faces.reshape(-1), dtype=np.uint32)
-        b_min = comp_pos.min(axis=0)
-        b_max = comp_pos.max(axis=0)
-        extents = tuple(float(max(x, 0.01)) for x in (b_max - b_min))
-        try:
-            vol_cm3 = abs(float(comp.volume)) / 1000.0 if comp.is_watertight else 0.0
-        except Exception:
-            vol_cm3 = 0.0
-        try:
-            area_cm2 = float(comp.area) / 100.0
-        except Exception:
-            area_cm2 = 0.0
-        new_part = cad_document.add_part(
-            name=f"{base_name}_{label}",
-            dimensions_mm=extents,
-            volume_cm3=vol_cm3,
-            surface_area_cm2=area_cm2,
-            mesh_type="imported_mesh",
-            params={
-                "imported_mesh": True,
-                "parent_part_id": part_id,
-                "parent_part_name": base_name,
-                "component_index": idx,
-                "breakout_kind": breakout_kind,
-                "source_format": src_fmt,
-                "bbox_min": [float(v) for v in b_min],
-                "bbox_max": [float(v) for v in b_max],
-            },
-            position_mm=[0.0, 0.0, 0.0],
-        )
-        new_part.mesh_vertices = interleaved
-        new_part.mesh_indices = comp_idx
-        if occ_solid is not None:
-            _part_occ_shapes[new_part.part_id] = occ_solid
-        created_ids.append(new_part.part_id)
-
-    if hide_original:
-        src_part.visible = False
-
-    combined_vertices, combined_indices = cad_document.get_combined_geometry()
-    await stream_server.broadcast_geometry(combined_vertices, combined_indices)
-    kind_label = "B-Rep solid(s)" if breakout_kind == "brep_solid" else "unfused mesh shell(s)"
-    return jsonify({
-        "status": "success",
-        "message": f"Broke out '{base_name}' into {len(created_ids)} {kind_label} ({total_found} total found).",
-        "split_count": len(created_ids),
-        "total_found": total_found,
-        "original_part_id": part_id,
-        "breakout_kind": breakout_kind,
-        "part_ids": created_ids,
-        "document": cad_document.to_dict(),
-        "parts_geometry": cad_document.get_parts_geometry_manifest(),
-    })
+    except Exception as exc:
+        app.logger.exception("DAG breakout / mesh split failed")
+        return jsonify({"status": "error", "error": f"{type(exc).__name__}: {exc}"}), 500
 
 
 def run_workstation(host: str = "0.0.0.0", port: int = 5000):
