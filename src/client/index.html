@@ -253,6 +253,7 @@
 </head>
 <body data-theme="night_standard">
   <div id="viewport-container"></div>
+  <div id="gp3d-picasso-badge" style="position:fixed;bottom:34px;left:50%;transform:translateX(-50%);z-index:25;padding:4px 12px;border-radius:99px;border:1px solid rgba(56,189,248,.45);background:rgba(15,23,42,.72);color:#bae6fd;font:600 10px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;letter-spacing:.12em;text-transform:uppercase;pointer-events:none;display:none;backdrop-filter:blur(4px);">Picasso Stairs</div>
   
   <!-- Top 3-Row Glassmorphic Ribbon Toolbar -->
   <div id="top-ribbon"></div>
@@ -627,6 +628,81 @@
     const uWireProjLoc = gl.getUniformLocation(wireProgram, 'uProjection');
     const uWireViewLoc = gl.getUniformLocation(wireProgram, 'uView');
     const uWireColorLoc = gl.getUniformLocation(wireProgram, 'uWireColor');
+
+    // Picasso Stairs Easter egg: 3D Cubist floating wireframe staircases inside the starter cube
+    function buildPicassoStairsVBO(bounds) {
+      const bmin = bounds && bounds.min ? bounds.min : [-25, -25, -25];
+      const bmax = bounds && bounds.max ? bounds.max : [25, 25, 25];
+      const cx = (bmin[0] + bmax[0]) * 0.5;
+      const cy = (bmin[1] + bmax[1]) * 0.5;
+      const cz = (bmin[2] + bmax[2]) * 0.5;
+      const hx = Math.max(1.0, (bmax[0] - bmin[0]) * 0.42);
+      const hy = Math.max(1.0, (bmax[1] - bmin[1]) * 0.42);
+      const hz = Math.max(1.0, (bmax[2] - bmin[2]) * 0.42);
+
+      const verts = [];
+      const pushSeg = (ax, ay, az, bx, by, bz) => {
+        verts.push(ax, ay, az, 0, 1, 0, 0, 0);
+        verts.push(bx, by, bz, 0, 1, 0, 0, 0);
+      };
+      // Build 4 rotated/inverted cubist staircase flights inside the cube
+      const flights = [
+        // Classic ascending flight
+        { ox: -0.9, oy: -0.9, oz: -0.85, dx: 0.24, dy: 0.0, dz: 0.24, w: 0.55, wx: 0, wy: 1, wz: 0, steps: 7 },
+        // Crooked perpendicular cross flight
+        { ox: 0.85, oy: -0.75, oz: -0.35, dx: 0.0, dy: 0.22, dz: 0.20, w: 0.48, wx: -1, wy: 0, wz: 0, steps: 6 },
+        // Upside-down Picasso ceiling flight
+        { ox: 0.75, oy: 0.8, oz: 0.82, dx: -0.22, dy: 0.0, dz: -0.21, w: 0.46, wx: 0, wy: -1, wz: 0, steps: 6 },
+        // Diagonal floating dream flight
+        { ox: -0.55, oy: 0.65, oz: 0.15, dx: 0.16, dy: -0.18, dz: 0.14, w: 0.36, wx: 0.7, wy: 0.7, wz: 0, steps: 5 },
+      ];
+      for (const f of flights) {
+        let px = f.ox, py = f.oy, pz = f.oz;
+        const railOffset = 0.22;
+        for (let i = 0; i < f.steps; i++) {
+          // Riser
+          const rx = px + (i % 2 ? 0.015 : -0.015);
+          const rz = pz + f.dz;
+          const x0 = cx + px * hx, y0 = cy + py * hy, z0 = cz + pz * hz;
+          const x1 = cx + rx * hx, y1 = cy + (py + f.dy) * hy, z1 = cz + rz * hz;
+          const ox0 = cx + (px + f.wx * f.w) * hx, oy0 = cy + (py + f.wy * f.w) * hy, oz0 = cz + (pz + f.wz * f.w) * hz;
+          const ox1 = cx + (rx + f.wx * f.w) * hx, oy1 = cy + (py + f.dy + f.wy * f.w) * hy, oz1 = cz + (rz + f.wz * f.w) * hz;
+          // Vertical riser edges & nosing
+          pushSeg(x0, y0, z0, x0, y0, z1);
+          pushSeg(ox0, oy0, oz0, ox0, oy0, oz1);
+          pushSeg(x0, y0, z1, ox0, oy0, oz1);
+          // Tread edges & step front
+          pushSeg(x0, y0, z1, x1, y1, z1);
+          pushSeg(ox0, oy0, oz1, ox1, oy1, oz1);
+          pushSeg(x1, y1, z1, ox1, oy1, oz1);
+          // Cubist floating handrail
+          pushSeg(x0, y0, z1 + railOffset * hz, x1, y1, z1 + railOffset * hz);
+          if (i === 0 || i === f.steps - 1 || i % 2 === 0) {
+            pushSeg(x0, y0, z1, x0, y0, z1 + railOffset * hz);
+          }
+          px = rx + f.dx;
+          py = py + f.dy;
+          pz = rz;
+        }
+      }
+      const data = new Float32Array(verts);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      return { buffer: buf, count: data.length / 8, key: `${bmin.join(',')}|${bmax.join(',')}` };
+    }
+    let picassoStairsCache = null;
+    const picassoBadge = document.getElementById('gp3d-picasso-badge');
+
+    function isInitialCubeOnly() {
+      if (renderParts.size !== 1) return false;
+      const onlyPart = renderParts.values().next().value;
+      if (!onlyPart || !onlyPart.visible) return false;
+      const t = String(onlyPart.type || onlyPart.part_type || '').toLowerCase();
+      const n = String(onlyPart.name || '').toLowerCase();
+      const isStarterId = onlyPart.id === 'part_001' || onlyPart.part_id === 'part_001';
+      return t === 'box' || n.includes('cube') || n.includes('box') || (isStarterId && onlyPart.vertexCount <= 48);
+    }
 
     // Render Registry: part_id -> Render Object
     const renderParts = new Map();
@@ -2135,6 +2211,30 @@
           }
         }
       }
+      // Picasso Stairs 3D wireframe overlay on initial New File cube
+      const showPicasso = (currentShadingMode === ShadingMode.WIREFRAME) && isInitialCubeOnly();
+      if (picassoBadge) picassoBadge.style.display = showPicasso ? 'block' : 'none';
+      if (showPicasso) {
+        const onlyPart = renderParts.values().next().value;
+        const b = (onlyPart && onlyPart.bounds) || (typeof sceneBounds !== 'undefined' ? sceneBounds : { min: [-25,-25,-25], max: [25,25,25] });
+        const key = `${(b.min || [-25,-25,-25]).join(',')}|${(b.max || [25,25,25]).join(',')}`;
+        if (!picassoStairsCache || picassoStairsCache.key !== key) {
+          if (picassoStairsCache && picassoStairsCache.buffer) gl.deleteBuffer(picassoStairsCache.buffer);
+          picassoStairsCache = buildPicassoStairsVBO(b);
+        }
+        gl.useProgram(wireProgram);
+        gl.uniformMatrix4fv(uWireProjLoc, false, projMatrix);
+        gl.uniformMatrix4fv(uWireViewLoc, false, viewMatrix);
+        gl.uniform3f(uWireColorLoc, 0.22, 0.74, 0.97);
+        gl.bindBuffer(gl.ARRAY_BUFFER, picassoStairsCache.buffer);
+        const wPos = gl.getAttribLocation(wireProgram, 'position');
+        if (wPos >= 0) {
+          gl.enableVertexAttribArray(wPos);
+          gl.vertexAttribPointer(wPos, 3, gl.FLOAT, false, 32, 0);
+        }
+        gl.drawArrays(gl.LINES, 0, picassoStairsCache.count);
+      }
+
       if (vtxStat && totalRenderedVerts > 0) {
         vtxStat.textContent = totalRenderedVerts.toLocaleString();
       }
