@@ -1011,6 +1011,20 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
             {"key": "keep_tools", "label": "Retain Tool Bodies", "type": "boolean", "default": False}
         ]
     },
+    {
+        "id": "btn-bool-xor",
+        "label": "XOR",
+        "category": "Booleans",
+        "tooltip": "Symmetric difference (A XOR B) between two selected solids",
+        "icon": "contrast",
+        "hotkey": None,
+        "command": "BOOLEAN_XOR",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "keep_tools", "label": "Retain Tool Bodies", "type": "boolean", "default": False}
+        ]
+    },
 
     # 4. Metrology & CNC Group (13 Tools)
     {

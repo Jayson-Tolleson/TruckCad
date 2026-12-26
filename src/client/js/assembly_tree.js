@@ -208,7 +208,7 @@ export class AssemblyTreeUI {
       .map((f) => ({
         id: f.feature_id,
         name: f.name || f.type,
-        type: 'FEATURE',
+        type: String(f.type || '').startsWith('DRAFT_') ? 'DRAFT_OBJECT' : 'FEATURE',
         active: false,
         visible: true,
         expanded: false,
@@ -461,7 +461,9 @@ export class AssemblyTreeUI {
     let iconType = 'box';
     let typeTag = '[P]';
     if (node.type === 'ASSEMBLY') { iconType = 'folder'; typeTag = '[A]'; }
+    else if (node.meshType === 'sketch') { iconType = 'pen-tool'; typeTag = '[SK]'; }
     else if (node.type === 'SUBPART') { iconType = 'component'; typeTag = node.breakoutKind === 'brep_solid' ? '[B]' : '[S]'; }
+    else if (node.type === 'DRAFT_OBJECT') { iconType = 'minus'; typeTag = '[D]'; }
     else if (node.type === 'FEATURE') { iconType = 'git-branch'; typeTag = '[F]'; }
 
     const tagEl = document.createElement('span');
@@ -526,7 +528,7 @@ export class AssemblyTreeUI {
       rightSection.appendChild(splitBtn);
     }
 
-    if (node.type !== 'FEATURE') {
+    if (node.type !== 'FEATURE' && node.type !== 'DRAFT_OBJECT') {
       const eyeBtn = document.createElement('span');
       eyeBtn.style.cursor = 'pointer';
       eyeBtn.style.display = 'inline-flex';

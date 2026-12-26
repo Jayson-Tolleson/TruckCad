@@ -41,6 +41,11 @@ export class PropertiesUI {
     if (partData.scale) this.state.scale = [...partData.scale];
     if (partData.material) this.state.material = partData.material;
     if (partData.density) this.state.density = partData.density;
+    const pr = partData.params || {};
+    if (pr.opacity !== undefined) this.state.opacity = Number(pr.opacity);
+    if (pr.color_hex) this.state.pbrColor = String(pr.color_hex);
+    if (pr.metallic !== undefined) this.state.metallic = Number(pr.metallic);
+    if (pr.roughness !== undefined) this.state.roughness = Number(pr.roughness);
     this.render();
   }
 

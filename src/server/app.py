@@ -351,6 +351,318 @@ async def execute_toolbar_action():
             cad_document.mutate_sequence()
             return jsonify(_document_response(modified_part_id=part.part_id, opacity=part.params["opacity"]))
 
+    elif command == "SKETCH_COMMIT":
+        entities = params.get("entities") or []
+        if not isinstance(entities, list) or len(entities) == 0:
+            return jsonify({"status": "error", "error": "Sketch has no draft entities to commit."}), 400
+        _push_document_undo()
+        sketch_idx = sum(1 for p in cad_document.parts.values() if p.mesh_type == "sketch") + 1
+        sketch_name = str(params.get("name") or f"Sketch_{sketch_idx:02d}")
+        xs, ys, zs = [], [], []
+        for ent in entities:
+            for pt in (ent.get("points") or []):
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    xs.append(float(pt[0]))
+                    ys.append(float(pt[1]))
+                    zs.append(float(pt[2]) if len(pt) >= 3 else 0.0)
+        if xs:
+            w = max(1.0, max(xs) - min(xs))
+            h = max(1.0, max(ys) - min(ys))
+            d = max(1.0, (max(zs) - min(zs)) if zs else 1.0)
+            cx = (min(xs) + max(xs)) * 0.5
+            cy = (min(ys) + max(ys)) * 0.5
+            cz = (min(zs) + max(zs)) * 0.5 if zs else 0.0
+        else:
+            w, h, d, cx, cy, cz = 100.0, 100.0, 1.0, 0.0, 0.0, 0.0
+        # Build thin ribbon/quad geometry so sketch renders visibly in 3D viewport
+        sk_part = cad_document.add_part(
+            name=sketch_name,
+            dimensions_mm=(w, h, max(d, 0.5)),
+            volume_cm3=0.0,
+            surface_area_cm2=(w * h) / 100.0,
+            mesh_type="sketch",
+            params={
+                "is_sketch": True,
+                "draft_entities": entities,
+                "opacity": 0.45,
+                "color_hex": "#38bdf8",
+            },
+            position_mm=[cx, cy, cz],
+        )
+        from src.core.document import FeatureNode
+        for idx, ent in enumerate(entities, start=1):
+            etype = str(ent.get("kind") or "line").capitalize()
+            sk_part.feature_dag.add_feature(FeatureNode(
+                feature_id=f"{sk_part.part_id}_draft_{idx:02d}",
+                name=f"{etype}_{idx:02d}",
+                feature_type=f"DRAFT_{etype.upper()}",
+                parameters={"kind": etype.lower(), "points": ent.get("points") or [], "index": idx},
+            ))
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(part_id=sk_part.part_id, message=f"Saved {sketch_name} with {len(entities)} draft object(s)."))
+
+    elif command in ("BOOLEAN_UNION", "BOOLEAN_SUBTRACT", "BOOLEAN_INTERSECT", "BOOLEAN_XOR"):
+        part_ids = params.get("part_ids") or []
+        if not part_ids and params.get("part_id"):
+            part_ids = [params["part_id"]]
+        valid_ids = [pid for pid in part_ids if pid in cad_document.parts]
+        if len(valid_ids) < 2:
+            # Fallback to first two visible parts only if user didn't pass explicit list
+            vis = [pid for pid, p in cad_document.parts.items() if p.visible and p.mesh_type != "sketch"]
+            if len(valid_ids) == 1 and len(vis) >= 2:
+                other = next((pid for pid in vis if pid != valid_ids[0]), None)
+                if other:
+                    valid_ids.append(other)
+            elif not valid_ids and len(vis) >= 2:
+                valid_ids = vis[:2]
+        if len(valid_ids) < 2:
+            return jsonify({"status": "error", "error": "Select at least 2 solids (Ctrl+Click in the DAG tree) before running a Boolean operation."}), 400
+
+        keep_tools = bool(params.get("keep_tools", False))
+        part_a = cad_document.parts[valid_ids[0]]
+        part_b = cad_document.parts[valid_ids[1]]
+
+        def _do_boolean():
+            from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere, BRepPrimAPI_MakeCone
+            from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse, BRepAlgoAPI_Cut, BRepAlgoAPI_Common
+            from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+            from OCP.BRepMesh import BRepMesh_IncrementalMesh
+            from OCP.BRep import BRep_Tool
+            from OCP.TopExp import TopExp_Explorer
+            from OCP.TopAbs import TopAbs_FACE
+            from OCP.TopLoc import TopLoc_Location
+            from OCP.TopoDS import TopoDS
+            from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec, gp_Ax1, gp_Dir
+
+            def _make_occ(p):
+                if p.part_id in _part_occ_shapes:
+                    return _part_occ_shapes[p.part_id]
+                w, h, d = [max(0.1, float(x) * float(s)) for x, s in zip(p.dimensions_mm, p.scale)]
+                mt = str(p.mesh_type or "box").lower()
+                if mt == "cylinder":
+                    r = max(0.1, float(p.params.get("radius_mm", max(w, d) * 0.5)) * float(p.scale[0]))
+                    ht = max(0.1, float(p.params.get("height_mm", h)) * float(p.scale[1]))
+                    shape = BRepPrimAPI_MakeCylinder(r, ht).Shape()
+                    t0 = gp_Trsf(); t0.SetTranslation(gp_Vec(0, 0, -ht * 0.5))
+                    shape = BRepBuilderAPI_Transform(shape, t0, True).Shape()
+                elif mt == "sphere":
+                    r = max(0.1, float(p.params.get("radius_mm", max(w, h, d) * 0.5)) * float(p.scale[0]))
+                    shape = BRepPrimAPI_MakeSphere(r).Shape()
+                elif mt == "cone":
+                    rb = max(0.1, float(p.params.get("bottom_radius_mm", max(w, d) * 0.5)) * float(p.scale[0]))
+                    rt = max(0.0, float(p.params.get("top_radius_mm", 0.0)) * float(p.scale[0]))
+                    ht = max(0.1, float(p.params.get("height_mm", h)) * float(p.scale[1]))
+                    shape = BRepPrimAPI_MakeCone(rb, rt, ht).Shape()
+                    t0 = gp_Trsf(); t0.SetTranslation(gp_Vec(0, 0, -ht * 0.5))
+                    shape = BRepBuilderAPI_Transform(shape, t0, True).Shape()
+                else:
+                    shape = BRepPrimAPI_MakeBox(gp_Pnt(-w * 0.5, -h * 0.5, -d * 0.5), w, h, d).Shape()
+                # Apply rotations + translation
+                for ang, axis_dir in (
+                    (float(p.rotation_deg[0]), gp_Dir(1, 0, 0)),
+                    (float(p.rotation_deg[1]), gp_Dir(0, 1, 0)),
+                    (float(p.rotation_deg[2]), gp_Dir(0, 0, 1)),
+                ):
+                    if abs(ang) > 1e-6:
+                        tr = gp_Trsf(); tr.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), axis_dir), math.radians(ang))
+                        shape = BRepBuilderAPI_Transform(shape, tr, True).Shape()
+                tt = gp_Trsf(); tt.SetTranslation(gp_Vec(float(p.position_mm[0]), float(p.position_mm[1]), float(p.position_mm[2])))
+                return BRepBuilderAPI_Transform(shape, tt, True).Shape()
+
+            sa = _make_occ(part_a)
+            sb = _make_occ(part_b)
+            if command == "BOOLEAN_UNION":
+                op = BRepAlgoAPI_Fuse(sa, sb); op.Build(); out_shape = op.Shape()
+            elif command == "BOOLEAN_SUBTRACT":
+                op = BRepAlgoAPI_Cut(sa, sb); op.Build(); out_shape = op.Shape()
+            elif command == "BOOLEAN_INTERSECT":
+                op = BRepAlgoAPI_Common(sa, sb); op.Build(); out_shape = op.Shape()
+            else:  # BOOLEAN_XOR = (A \ B) U (B \ A)
+                op1 = BRepAlgoAPI_Cut(sa, sb); op1.Build()
+                op2 = BRepAlgoAPI_Cut(sb, sa); op2.Build()
+                op_u = BRepAlgoAPI_Fuse(op1.Shape(), op2.Shape()); op_u.Build()
+                out_shape = op_u.Shape()
+
+            BRepMesh_IncrementalMesh(out_shape, 0.5, False, 0.5, True)
+            verts_l, faces_l = [], []
+            v_off = 0
+            fexp = TopExp_Explorer(out_shape, TopAbs_FACE)
+            while fexp.More():
+                face = TopoDS.Face_s(fexp.Current()) if hasattr(TopoDS, "Face_s") else TopoDS.Face(fexp.Current())
+                loc = TopLoc_Location()
+                tri = BRep_Tool.Triangulation_s(face, loc) if hasattr(BRep_Tool, "Triangulation_s") else BRep_Tool.Triangulation(face, loc)
+                if tri is not None and tri.NbTriangles() > 0:
+                    trsf = loc.Transformation()
+                    n_nodes = tri.NbNodes()
+                    for ni in range(1, n_nodes + 1):
+                        pt = tri.Node(ni).Transformed(trsf)
+                        verts_l.append((pt.X(), pt.Y(), pt.Z()))
+                    for ti in range(1, tri.NbTriangles() + 1):
+                        n1, n2, n3 = tri.Triangle(ti).Get()
+                        faces_l.append((v_off + n1 - 1, v_off + n2 - 1, v_off + n3 - 1))
+                    v_off += n_nodes
+                fexp.Next()
+            if not verts_l or not faces_l:
+                raise RuntimeError("Boolean operation produced an empty solid (check that the two parts overlap).")
+            pos = np.asarray(verts_l, dtype=np.float32)
+            faces = np.asarray(faces_l, dtype=np.uint32)
+            fn = np.cross(pos[faces[:, 1]] - pos[faces[:, 0]], pos[faces[:, 2]] - pos[faces[:, 0]])
+            vn = np.zeros_like(pos, dtype=np.float32)
+            np.add.at(vn, faces[:, 0], fn); np.add.at(vn, faces[:, 1], fn); np.add.at(vn, faces[:, 2], fn)
+            ln = np.linalg.norm(vn, axis=1, keepdims=True)
+            vn = np.divide(vn, np.where(ln > 1e-8, ln, 1.0)).astype(np.float32)
+            uv = np.zeros((len(pos), 2), dtype=np.float32)
+            interleaved = np.hstack([pos, vn, uv]).astype(np.float32)
+            b_min, b_max = pos.min(axis=0), pos.max(axis=0)
+            extents = tuple(float(max(x, 0.1)) for x in (b_max - b_min))
+            area_cm2 = float(0.5 * np.linalg.norm(fn, axis=1).sum()) / 100.0
+            return out_shape, interleaved, faces.reshape(-1), extents, area_cm2
+
+        try:
+            out_shape, interleaved, comp_idx, extents, area_cm2 = await asyncio.to_thread(_do_boolean)
+            _push_document_undo()
+            op_label = command.replace("BOOLEAN_", "").capitalize()
+            new_part = cad_document.add_part(
+                name=f"{part_a.name}_{op_label}_{part_b.name}",
+                dimensions_mm=extents,
+                volume_cm3=0.0,
+                surface_area_cm2=area_cm2,
+                mesh_type="imported_mesh",
+                params={"boolean_op": op_label, "sources": [part_a.part_id, part_b.part_id]},
+                position_mm=[0.0, 0.0, 0.0],
+            )
+            new_part.mesh_vertices = interleaved
+            new_part.mesh_indices = comp_idx
+            _part_occ_shapes[new_part.part_id] = out_shape
+            if not keep_tools:
+                part_a.visible = False
+                part_b.visible = False
+            v, idx_buf = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx_buf)
+            return jsonify(_document_response(part_id=new_part.part_id, message=f"{op_label} completed: {new_part.name}"))
+        except Exception as exc:
+            app.logger.exception("Boolean operation failed")
+            return jsonify({"status": "error", "error": f"Boolean {command} failed: {exc}"}), 422
+
+    elif command and command.startswith("FEATURE_"):
+        target_pid = params.get("part_id")
+        if not target_pid and getattr(cad_document.selection, "primary_selection", None) is not None:
+            target_pid = getattr(cad_document.selection.primary_selection, "parent_part_id", None)
+        part = cad_document.parts.get(target_pid) if target_pid else None
+        if not part:
+            return jsonify({"status": "error", "error": "Select a part or sketch first before committing a feature operation."}), 400
+
+        from src.core.document import FeatureNode
+        _push_document_undo()
+        msg = f"{command} applied to {part.name}"
+
+        if command == "FEATURE_EXTRUDE":
+            dist = max(0.5, float(params.get("distance_mm", 50.0)))
+            if part.mesh_type == "sketch":
+                # Convert sketch part into a solid extrusion
+                w, h, _ = part.dimensions_mm
+                solid_part = cad_document.add_part(
+                    name=f"{part.name}_Extrude",
+                    dimensions_mm=(max(w, 10.0), max(h, 10.0), dist),
+                    volume_cm3=(max(w, 10.0) * max(h, 10.0) * dist) / 1000.0,
+                    surface_area_cm2=2.0 * (w * h + w * dist + h * dist) / 100.0,
+                    mesh_type="box",
+                    params={"source_sketch": part.part_id, "extrude_distance_mm": dist},
+                    position_mm=[part.position_mm[0], part.position_mm[1], part.position_mm[2] + dist * 0.5],
+                )
+                msg = f"Extruded sketch '{part.name}' by {dist:.1f} mm -> {solid_part.name}"
+                part = solid_part
+            else:
+                w, h, d = part.dimensions_mm
+                part.dimensions_mm = (w, h, max(0.5, d + dist))
+                part.volume_cm3 = (w * h * part.dimensions_mm[2]) / 1000.0
+                msg = f"Extruded '{part.name}' +{dist:.1f} mm along Z"
+        elif command == "FEATURE_HOLE":
+            dia = max(1.0, float(params.get("diameter_mm", 20.0)))
+            depth = max(1.0, float(params.get("depth_mm", part.dimensions_mm[2] + 20.0)))
+            try:
+                from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+                from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+                from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+                from OCP.BRepMesh import BRepMesh_IncrementalMesh
+                from OCP.BRep import BRep_Tool
+                from OCP.TopExp import TopExp_Explorer
+                from OCP.TopAbs import TopAbs_FACE
+                from OCP.TopLoc import TopLoc_Location
+                from OCP.TopoDS import TopoDS
+                from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
+                def _cut_hole():
+                    if part.part_id in _part_occ_shapes:
+                        base_s = _part_occ_shapes[part.part_id]
+                    else:
+                        w, h, d = [max(1.0, float(x) * float(s)) for x, s in zip(part.dimensions_mm, part.scale)]
+                        base_s = BRepPrimAPI_MakeBox(gp_Pnt(-w * 0.5, -h * 0.5, -d * 0.5), w, h, d).Shape()
+                        tr = gp_Trsf(); tr.SetTranslation(gp_Vec(*part.position_mm))
+                        base_s = BRepBuilderAPI_Transform(base_s, tr, True).Shape()
+                    hole_s = BRepPrimAPI_MakeCylinder(dia * 0.5, depth).Shape()
+                    htr = gp_Trsf(); htr.SetTranslation(gp_Vec(part.position_mm[0], part.position_mm[1], part.position_mm[2] - depth * 0.5))
+                    hole_s = BRepBuilderAPI_Transform(hole_s, htr, True).Shape()
+                    op = BRepAlgoAPI_Cut(base_s, hole_s); op.Build(); out_s = op.Shape()
+                    BRepMesh_IncrementalMesh(out_s, 0.5, False, 0.5, True)
+                    vl, fl, vo = [], [], 0
+                    fe = TopExp_Explorer(out_s, TopAbs_FACE)
+                    while fe.More():
+                        face = TopoDS.Face_s(fe.Current()) if hasattr(TopoDS, "Face_s") else TopoDS.Face(fe.Current())
+                        loc = TopLoc_Location()
+                        tri = BRep_Tool.Triangulation_s(face, loc) if hasattr(BRep_Tool, "Triangulation_s") else BRep_Tool.Triangulation(face, loc)
+                        if tri is not None and tri.NbTriangles() > 0:
+                            trsf = loc.Transformation()
+                            for ni in range(1, tri.NbNodes() + 1):
+                                pt = tri.Node(ni).Transformed(trsf); vl.append((pt.X(), pt.Y(), pt.Z()))
+                            for ti in range(1, tri.NbTriangles() + 1):
+                                n1, n2, n3 = tri.Triangle(ti).Get(); fl.append((vo + n1 - 1, vo + n2 - 1, vo + n3 - 1))
+                            vo += tri.NbNodes()
+                        fe.Next()
+                    pos = np.asarray(vl, dtype=np.float32); faces = np.asarray(fl, dtype=np.uint32)
+                    fn = np.cross(pos[faces[:, 1]] - pos[faces[:, 0]], pos[faces[:, 2]] - pos[faces[:, 0]])
+                    vn = np.zeros_like(pos, dtype=np.float32)
+                    np.add.at(vn, faces[:, 0], fn); np.add.at(vn, faces[:, 1], fn); np.add.at(vn, faces[:, 2], fn)
+                    ln = np.linalg.norm(vn, axis=1, keepdims=True)
+                    vn = np.divide(vn, np.where(ln > 1e-8, ln, 1.0)).astype(np.float32)
+                    uv = np.zeros((len(pos), 2), dtype=np.float32)
+                    return out_s, np.hstack([pos, vn, uv]).astype(np.float32), faces.reshape(-1)
+                out_s, inter, fidx = await asyncio.to_thread(_cut_hole)
+                _part_occ_shapes[part.part_id] = out_s
+                part.mesh_vertices = inter
+                part.mesh_indices = fidx
+                part.mesh_type = "imported_mesh"
+                msg = f"Cut Ø{dia:.1f} mm × {depth:.1f} mm hole in '{part.name}'"
+            except Exception as exc:
+                msg = f"Recorded hole Ø{dia:.1f} mm on '{part.name}' (OCP note: {exc})"
+        elif command == "FEATURE_FILLET":
+            rad = max(0.5, float(params.get("radius_mm", 10.0)))
+            part.params["fillet_radius_mm"] = rad
+            msg = f"Recorded {rad:.1f} mm Fillet feature on '{part.name}'"
+        elif command == "FEATURE_CHAMFER":
+            dist = max(0.5, float(params.get("distance_mm", 5.0)))
+            part.params["chamfer_dist_mm"] = dist
+            msg = f"Recorded {dist:.1f} mm Chamfer feature on '{part.name}'"
+        elif command == "FEATURE_SHELL":
+            thk = max(0.5, float(params.get("thickness_mm", 3.0)))
+            part.params["shell_thickness_mm"] = thk
+            msg = f"Recorded {thk:.1f} mm Shell feature on '{part.name}'"
+        elif command == "FEATURE_REVOLVE":
+            ang = float(params.get("angle_deg", 360.0))
+            part.rotation_deg[2] = (part.rotation_deg[2] + ang) % 360.0
+            msg = f"Revolved '{part.name}' by {ang:.1f}°"
+
+        part.feature_dag.add_feature(FeatureNode(
+            feature_id=f"{part.part_id}_{command.lower()}_{len(part.feature_dag.nodes)+1}",
+            name=command.replace("FEATURE_", "").title(),
+            feature_type=command,
+            parameters=dict(params),
+        ))
+        cad_document.mutate_sequence()
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(modified_part_id=part.part_id, message=msg))
+
     elif command == "PROPERTY_UPDATE":
         target_pid = params.get("part_id")
         part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
@@ -381,6 +693,14 @@ async def execute_toolbar_action():
                 part.material = params["material"]
             if "density" in params:
                 part.density_g_cm3 = float(params["density"])
+            if "opacity" in params:
+                part.params["opacity"] = max(0.05, min(1.0, float(params["opacity"])))
+            if params.get("color_hex"):
+                part.params["color_hex"] = str(params["color_hex"])
+            if "metallic" in params:
+                part.params["metallic"] = max(0.0, min(1.0, float(params["metallic"])))
+            if "roughness" in params:
+                part.params["roughness"] = max(0.0, min(1.0, float(params["roughness"])))
             cad_document.mutate_sequence()
             v, idx = cad_document.get_combined_geometry()
             await stream_server.broadcast_geometry(v, idx)

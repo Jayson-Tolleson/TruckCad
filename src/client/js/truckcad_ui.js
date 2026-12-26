@@ -401,6 +401,7 @@ export class TruckCADUI {
           <button class="tc-btn tc-mini" data-action="cat-inspect-all" ${activeParts.length ? '' : 'disabled'}>Inspect All</button>
           <button class="tc-btn tc-mini" data-action="cat-optimize-all" ${stepCount ? '' : 'disabled'}>Optimize All STEP (${stepCount})</button>
           <button class="tc-btn tc-mini" data-action="cat-convert-all" ${convertibleCount ? '' : 'disabled'}>Convert All (${convertibleCount})</button>
+          <button class="tc-btn tc-mini" data-action="cat-cadquery-all" ${activeParts.length ? '' : 'disabled'} title="Batch generate parametric CadQuery .py scripts for all parts in this view">CadQuery Recompute All (${activeParts.length})</button>
           <button class="tc-btn tc-mini danger" data-action="cat-delete-all" ${activeParts.length ? '' : 'disabled'}>Delete All</button>
         </div>
       </div>`;
@@ -426,7 +427,7 @@ export class TruckCADUI {
             ${['.step','.stp'].includes(ext) ? `<button class="tc-btn tc-mini" data-action="optimize-part" data-part="${this.esc(part.part_id)}">Optimize</button>` : ''}
             ${convertTarget ? `<button class="tc-btn tc-mini" data-action="convert-part" data-part="${this.esc(part.part_id)}" data-target="${this.esc(convertTarget)}">To ${convertTarget.toUpperCase()}</button>` : ''}
             <button class="tc-btn tc-mini" data-action="cadquery-recompute" data-part="${this.esc(part.part_id)}" title="Read mesh & generate parametric CadQuery script">CadQuery Recompute</button>
-            ${part.cadquery_source ? `<button class="tc-btn tc-mini" data-action="view-cadquery" data-part="${this.esc(part.part_id)}" title="Show generated CadQuery .py script">View .py</button>` : ''}
+            ${part.cadquery_source ? `<button class="tc-btn tc-mini" data-action="view-cadquery" data-part="${this.esc(part.part_id)}" title="Show generated CadQuery .py script">View .py</button><button class="tc-btn tc-mini" data-action="run-cadquery-view" data-part="${this.esc(part.part_id)}" title="Auto-run generated .py script and load solid into viewport">CadQuery View</button>` : ''}
             <button class="tc-btn tc-mini danger" data-action="delete-part" data-part="${this.esc(part.part_id)}" data-name="${this.esc(part.name)}">Delete</button>
           </div>
         </div>`;
@@ -589,6 +590,47 @@ export class TruckCADUI {
         this.setStatus(`Starting CadQuery Recompute for ${partId}…`, false, { stage: 'FITTING', running: true, percent: 5 });
         const data = await this.request(`/parts/${encodeURIComponent(partId)}/to-cadquery`, { method: 'POST' });
         this._pollJob(data.job_id, `CadQuery Recompute (${partId})`);
+      } else if (action === 'cat-cadquery-all') {
+        const list = this.activeParts ? this.activeParts() : (this.project?.parts || []);
+        const total = list.length;
+        if (!total) return;
+        this.setProgress('Batch CadQuery Recompute', `0 / ${total}`, 0, false);
+        let ok = 0;
+        for (let i = 0; i < total; i++) {
+          const p = list[i];
+          this.setProgress('Batch CadQuery Recompute', `${i + 1}/${total}: ${p.name}`, Math.round((i / total) * 100), false);
+          try {
+            await this.request(`/parts/${encodeURIComponent(p.part_id)}/to-cadquery`, { method: 'POST' });
+            ok++;
+          } catch (err) {
+            this.appendLog(`CadQuery recompute skipped ${p.part_id}: ${err.message}`);
+          }
+        }
+        await this.refresh();
+        this.setProgress('Batch CadQuery Recompute complete', `${ok}/${total} scripts generated`, 100, true);
+      } else if (action === 'run-cadquery-view') {
+        const partId = btn.dataset.part;
+        this.setProgress('CadQuery View', `Loading script for ${partId}…`, 15, false);
+        const data = await this.request(`/parts/${encodeURIComponent(partId)}/cadquery`);
+        const code = data?.script || '';
+        const fname = data?.filename || `${partId}.py`;
+        if (!code) throw new Error('No generated CadQuery script found for this part.');
+        this.setProgress('CadQuery View', `Executing ${fname} in .venv…`, 45, false);
+        const base = (this.options?.basePath || window.GP3D_BASE_PATH || '');
+        const resp = await fetch(`${base}/api/script/run`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code, filename: fname })
+        });
+        const raw = await resp.text();
+        let payload = null;
+        try { payload = JSON.parse(raw); } catch (_) { payload = null; }
+        if (!resp.ok || !payload) {
+          throw new Error((payload && payload.error) ? payload.error : `HTTP ${resp.status}: ${raw.slice(0, 300)}`);
+        }
+        window.dispatchEvent(new CustomEvent('gp3d:document-imported', { detail: payload }));
+        this.setProgress('CadQuery View loaded', `${payload.output_file || fname} (${payload.vertex_count || 0} verts)`, 100, true);
+        if (typeof this.close === 'function') this.close();
       } else if (action === 'view-cadquery') {
         const partId = button.dataset.part;
         const data = await this.request(`/parts/${encodeURIComponent(partId)}/cadquery`);

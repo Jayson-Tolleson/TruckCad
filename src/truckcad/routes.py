@@ -941,15 +941,55 @@ def _build_cadquery_script(
         '',
         'DETECTED_PRIMITIVES = [',
     ]
-    for prim in primitives[:120]:
+    max_ext = max(float(extents[0]), float(extents[1]), float(extents[2]), 1.0)
+    seen_sigs = set()
+    kept_prims = []
+    for prim in primitives:
         kind = prim.get("type") or prim.get("kind") or "unknown"
+        if kind == "unknown":
+            if "ref_radius" in prim and "half_angle_deg" in prim:
+                kind = "cone"
+            elif "axis" in prim and "height" in prim and "radius" in prim:
+                kind = "cylinder"
+            elif "center" in prim and "radius" in prim:
+                kind = "sphere"
+        if kind not in ("cylinder", "cone", "sphere"):
+            continue
+        is_full = prim.get("is_full")
+        rad = float(prim.get("radius") or prim.get("ref_radius") or 0.0)
+        # Filter out sweeping partial-arc fillets that create huge phantom cylinders/spheres
+        if is_full is not None and float(is_full) == 0.0 and rad > max_ext * 0.65:
+            continue
+        if kind == "sphere" and rad > max_ext * 0.55:
+            continue
+        if kind == "cylinder" and rad > max_ext * 0.85:
+            continue
         entry = {"kind": kind}
         for key in ("radius", "height", "ref_radius", "half_angle_deg", "is_full", "arc_span_rad"):
             if key in prim and prim[key] is not None:
-                entry[key] = round(float(prim[key]), 5) if isinstance(prim[key], (int, float)) else prim[key]
+                val = float(prim[key]) if isinstance(prim[key], (int, float)) else prim[key]
+                if key == "height" and isinstance(val, float):
+                    val = max(0.05, min(val, max_ext * 1.15))
+                entry[key] = round(val, 5) if isinstance(val, float) else val
         for key in ("center", "axis", "origin", "apex"):
             if key in prim and prim[key] is not None:
                 entry[key] = [round(float(v), 5) for v in prim[key]]
+        pos_ref = entry.get("origin") or entry.get("center") or [0.0, 0.0, 0.0]
+        ax_ref = entry.get("axis") or [0.0, 0.0, 1.0]
+        sig = (
+            kind,
+            round(float(entry.get("radius") or entry.get("ref_radius") or 0.0), 1),
+            round(float(entry.get("height") or 0.0), 1),
+            tuple(round(float(v), 0) for v in pos_ref),
+            tuple(round(abs(float(v)), 1) for v in ax_ref),
+        )
+        if sig in seen_sigs:
+            continue
+        seen_sigs.add(sig)
+        kept_prims.append(entry)
+        if len(kept_prims) >= 120:
+            break
+    for entry in kept_prims:
         lines.append(f'    {entry!r},')
     lines += [
         ']',
