@@ -253,7 +253,8 @@
 </head>
 <body data-theme="night_standard">
   <div id="viewport-container"></div>
-  <div id="gp3d-picasso-badge" style="position:fixed;bottom:34px;left:50%;transform:translateX(-50%);z-index:25;padding:4px 12px;border-radius:99px;border:1px solid rgba(56,189,248,.45);background:rgba(15,23,42,.72);color:#bae6fd;font:600 10px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;letter-spacing:.12em;text-transform:uppercase;pointer-events:none;display:none;backdrop-filter:blur(4px);">Picasso Stairs</div>
+  <button type="button" id="gp3d-picasso-badge" title="Toggle 3D Picasso Stairs inside starter wireframe box" style="position:fixed;bottom:34px;left:50%;transform:translateX(-50%);z-index:40;padding:5px 14px;border-radius:99px;border:1px solid rgba(56,189,248,.65);background:rgba(15,23,42,.82);color:#7dd3fc;font:700 10px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;letter-spacing:.12em;text-transform:uppercase;cursor:pointer;display:block;backdrop-filter:blur(5px);box-shadow:0 4px 14px rgba(0,0,0,.35);">Picasso Stairs</button>
+  <div id="gp3d-picasso-hello" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:20;padding:3px 10px;border-radius:6px;background:rgba(15,23,42,.55);border:1px solid rgba(56,189,248,.4);color:#e0f2fe;font:700 11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.14em;text-transform:uppercase;pointer-events:none;display:none;">Hello &middot; Picasso Stairs</div>
   
   <!-- Top 3-Row Glassmorphic Ribbon Toolbar -->
   <div id="top-ribbon"></div>
@@ -692,16 +693,43 @@
       return { buffer: buf, count: data.length / 8, key: `${bmin.join(',')}|${bmax.join(',')}` };
     }
     let picassoStairsCache = null;
+    let picassoManualToggle = null; // null = auto on Wireframe + 1st cube, true/false = manual override
     const picassoBadge = document.getElementById('gp3d-picasso-badge');
+    const picassoHello = document.getElementById('gp3d-picasso-hello');
+    if (picassoBadge) {
+      picassoBadge.addEventListener('click', () => {
+        const autoActive = (currentShadingMode === ShadingMode.WIREFRAME) && isInitialCubeOnly();
+        const currentlyOn = (picassoManualToggle !== null) ? picassoManualToggle : autoActive;
+        picassoManualToggle = !currentlyOn;
+        if (picassoManualToggle && currentShadingMode !== ShadingMode.WIREFRAME) {
+          setShadingPipeline(ShadingMode.WIREFRAME);
+        }
+      });
+    }
 
     function isInitialCubeOnly() {
       if (renderParts.size !== 1) return false;
-      const onlyPart = renderParts.values().next().value;
+      const entry = renderParts.entries().next().value;
+      if (!entry) return false;
+      const [pid, onlyPart] = entry;
       if (!onlyPart || !onlyPart.visible) return false;
       const t = String(onlyPart.type || onlyPart.part_type || '').toLowerCase();
       const n = String(onlyPart.name || '').toLowerCase();
-      const isStarterId = onlyPart.id === 'part_001' || onlyPart.part_id === 'part_001';
-      return t === 'box' || n.includes('cube') || n.includes('box') || (isStarterId && onlyPart.vertexCount <= 48);
+      return t === 'box' || t === 'cube' || n.includes('cube') || n.includes('box') || (onlyPart.vertexCount > 0 && onlyPart.vertexCount <= 48 && pid === 'part_001');
+    }
+
+    function getPartWorldBounds(part) {
+      if (part && part.bounds && part.bounds.min && part.bounds.max) return part.bounds;
+      const dims = (part && Array.isArray(part.dimensions) && part.dimensions.length === 3) ? part.dimensions : [304.8, 304.8, 304.8];
+      const pos = (part && Array.isArray(part.position) && part.position.length === 3) ? part.position : [0, 0, 0];
+      const scl = (part && Array.isArray(part.scale) && part.scale.length === 3) ? part.scale : [1, 1, 1];
+      const hx = Math.abs(dims[0] * scl[0]) * 0.5;
+      const hy = Math.abs(dims[1] * scl[1]) * 0.5;
+      const hz = Math.abs(dims[2] * scl[2]) * 0.5;
+      return {
+        min: [pos[0] - hx, pos[1] - hy, pos[2] - hz],
+        max: [pos[0] + hx, pos[1] + hy, pos[2] + hz],
+      };
     }
 
     // Render Registry: part_id -> Render Object
@@ -2211,12 +2239,18 @@
           }
         }
       }
-      // Picasso Stairs 3D wireframe overlay on initial New File cube
-      const showPicasso = (currentShadingMode === ShadingMode.WIREFRAME) && isInitialCubeOnly();
-      if (picassoBadge) picassoBadge.style.display = showPicasso ? 'block' : 'none';
-      if (showPicasso) {
-        const onlyPart = renderParts.values().next().value;
-        const b = (onlyPart && onlyPart.bounds) || (typeof sceneBounds !== 'undefined' ? sceneBounds : { min: [-25,-25,-25], max: [25,25,25] });
+      // Picasso Stairs 3D wireframe overlay on initial New File cube (or manual toggle)
+      const autoPicasso = (currentShadingMode === ShadingMode.WIREFRAME) && renderParts.size === 1;
+      const showPicasso = (picassoManualToggle !== null) ? picassoManualToggle : autoPicasso;
+      if (picassoBadge) {
+        picassoBadge.textContent = showPicasso ? 'Picasso Stairs: ON' : 'Picasso Stairs';
+        picassoBadge.style.borderColor = showPicasso ? 'rgba(56,189,248,.95)' : 'rgba(148,163,184,.45)';
+        picassoBadge.style.color = showPicasso ? '#e0f2fe' : '#94a3b8';
+      }
+      if (picassoHello) picassoHello.style.display = showPicasso ? 'block' : 'none';
+      if (showPicasso && renderParts.size >= 1) {
+        const onlyPart = renderParts.get(activePartId) || renderParts.values().next().value;
+        const b = getPartWorldBounds(onlyPart);
         const key = `${(b.min || [-25,-25,-25]).join(',')}|${(b.max || [25,25,25]).join(',')}`;
         if (!picassoStairsCache || picassoStairsCache.key !== key) {
           if (picassoStairsCache && picassoStairsCache.buffer) gl.deleteBuffer(picassoStairsCache.buffer);
