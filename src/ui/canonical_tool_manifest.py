@@ -1219,6 +1219,42 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
             {"key": "tolerance_mm", "label": "Sewing Tolerance (mm)", "type": "number", "default": 0.001, "step": 0.0005}
         ]
     },
+    {
+        "id": "btn-case-harden",
+        "label": "Case Harden",
+        "category": "Metrology & CNC",
+        "tooltip": "Apply case hardening heat-treat metadata & hardened surface shading",
+        "icon": "shield",
+        "hotkey": None,
+        "command": "METALLURGY_CASE_HARDEN",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "process", "label": "Process", "type": "select", "options": ["Carburizing", "Nitriding", "Induction Hardening"], "default": "Carburizing"},
+            {"key": "case_depth_mm", "label": "Case Depth (mm)", "type": "number", "default": 1.2, "step": 0.1},
+            {"key": "target_hrc", "label": "Target Hardness (HRC)", "type": "number", "default": 60, "step": 1}
+        ]
+    },
+    # 4b. Gears Group
+    {
+        "id": "btn-gear-create",
+        "label": "Gear",
+        "category": "Gears",
+        "tooltip": "Generate a parametric Spur, Helical, or Bevel gear",
+        "icon": "settings",
+        "hotkey": None,
+        "command": "GEAR_CREATE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "gear_type", "label": "Gear Type", "type": "select", "options": ["Spur", "Helical", "Bevel"], "default": "Spur"},
+            {"key": "module_mm", "label": "Module (mm)", "type": "number", "default": 3.0, "step": 0.5},
+            {"key": "teeth", "label": "Tooth Count (Z)", "type": "number", "default": 24, "step": 1},
+            {"key": "face_width_mm", "label": "Face Width (mm)", "type": "number", "default": 20.0, "step": 1.0},
+            {"key": "bore_dia_mm", "label": "Bore Dia (mm)", "type": "number", "default": 20.0, "step": 1.0},
+            {"key": "helix_angle_deg", "label": "Helix Angle (°)", "type": "number", "default": 15.0, "step": 1.0}
+        ]
+    },
 
     # 5. Appearance Group (2 Tools)
     {
@@ -1232,7 +1268,26 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 3,
         "legacy_ids": [],
         "schema": [
-            {"key": "material_name", "label": "Preset Material", "type": "select", "options": ["Structural Steel (7.85 g/cm³)", "Aluminum 6061-T6 (2.70 g/cm³)", "Titanium Ti-6Al-4V (4.43 g/cm³)", "Brass C360 (8.50 g/cm³)", "Delrin POM (1.42 g/cm³)"], "default": "Structural Steel (7.85 g/cm³)"}
+            {"key": "material_name", "label": "Preset Material", "type": "select", "options": [
+                "Structural Steel (7.85 g/cm³)",
+                "Spring Steel 5160 (7.85 g/cm³)",
+                "Case-Hardened Steel 8620 (7.87 g/cm³)",
+                "Aluminum 6061-T6 (2.70 g/cm³)",
+                "Aluminum 7075-T6 (2.81 g/cm³)",
+                "Aluminum 5052-H32 (2.68 g/cm³)",
+                "Aluminum 2024-T3 (2.78 g/cm³)",
+                "Cast Aluminum A356 (2.68 g/cm³)",
+                "Titanium Ti-6Al-4V (4.43 g/cm³)",
+                "Brass C360 (8.50 g/cm³)",
+                "Delrin POM (1.42 g/cm³)",
+                "ABS (1.04 g/cm³)",
+                "Nylon 6/6 PA66 (1.14 g/cm³)",
+                "Polycarbonate PC (1.20 g/cm³)",
+                "HDPE (0.95 g/cm³)",
+                "UHMW-PE (0.93 g/cm³)",
+                "PTFE Teflon (2.20 g/cm³)",
+                "TPU 95A Elastomer (1.21 g/cm³)"
+            ], "default": "Structural Steel (7.85 g/cm³)"}
         ]
     },
     {

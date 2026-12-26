@@ -248,6 +248,49 @@
     #preferences-modal.active { display: block; }
     .modal-header { font-size: 14px; font-weight: bold; margin-bottom: 12px; border-bottom: 1px solid var(--border-panel); padding-bottom: 6px; display: flex; justify-content: space-between; }
     .modal-close { cursor: pointer; color: var(--text-muted); }
+
+    /* Assembly Overlay Mode: highlight Transform, View, Selection & Joints; grey out the rest */
+    body.gp3d-assembly-mode .tool-btn.is-assembly-allowed {
+      border-color: rgba(56, 189, 248, 0.85) !important;
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 0 10px rgba(56, 189, 248, 0.22);
+      color: #e0f2fe;
+    }
+    body.gp3d-assembly-mode .tool-btn.is-assembly-dimmed {
+      opacity: 0.25 !important;
+      filter: grayscale(1) !important;
+      pointer-events: none !important;
+    }
+    #gp3d-assembly-bar {
+      position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%); z-index: 42;
+      display: flex; align-items: center; gap: 6px; padding: 5px 10px;
+      border-radius: 10px; background: rgba(15, 23, 42, 0.90);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      backdrop-filter: blur(8px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      flex-wrap: nowrap; max-width: 96vw; overflow-x: auto;
+    }
+    #gp3d-assembly-bar.is-overlay-active {
+      border-color: rgba(56, 189, 248, 0.9);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.25), 0 8px 24px rgba(0, 0, 0, 0.5);
+    }
+    #gp3d-assembly-bar button {
+      border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(30, 41, 59, 0.9);
+      color: #cbd5e1; border-radius: 6px; padding: 4px 8px; font-size: 10px; font-weight: 600;
+      cursor: pointer; white-space: nowrap; transition: all 0.15s ease;
+    }
+    #gp3d-assembly-bar button.is-active,
+    #gp3d-assembly-bar button.is-selected {
+      background: #0284c7; border-color: #7dd3fc; color: #fff;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
+    }
+    #gp3d-assembly-bar button.is-highlighted:not(.is-selected) {
+      border-color: rgba(56, 189, 248, 0.65); color: #bae6fd;
+    }
+    #gp3d-assembly-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
+    #gp3d-assembly-bar .j-status { font-size: 10px; color: #7dd3fc; white-space: nowrap; margin-left: 4px; }
+    #gp3d-assembly-bar .j-offset {
+      width: 54px; padding: 3px 4px; border-radius: 4px; font-size: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.4); background: #0f172a; color: #e2e8f0;
+    }
   </style>
   <script src="https://unpkg.com/lucide@0.344.0/dist/umd/lucide.js"></script>
 </head>
@@ -400,6 +443,7 @@
     import { TrackballGizmo } from './js/trackball_gizmo.js';
     import { GeometryExporter } from './js/geometry_exporter.js';
     import { AssemblyTreeUI } from './js/assembly_tree.js';
+    import { AssemblyOverlayController } from './js/assembly_joint_system.js';
     import { PropertiesUI } from './js/properties_ui.js';
     import { UploadPanel } from './js/upload_panel.js';
     import { saveOrExportModel } from './js/file_io.js';
@@ -576,6 +620,9 @@
       uniform vec3 uLightDir;
       uniform int uShadingMode; // 0 = FLAT_LINES, 1 = SHADED, 2 = WIREFRAME
       uniform float uOpacity;
+      uniform float uMetallic;
+      uniform float uRoughness;
+      uniform float uCaseHardened;
       void main() {
         if (uShadingMode == 2) {
           gl_FragColor = vec4(uEdgeColor, 1.0);
@@ -583,10 +630,18 @@
         }
         vec3 norm = normalize(vNormal);
         vec3 light = normalize(uLightDir);
+        vec3 viewDir = normalize(vec3(0.4, 0.5, 0.75));
+        vec3 halfVec = normalize(light + viewDir);
         float NdotL = max(dot(norm, light), 0.0);
-        float ambient = (uShadingMode == 0) ? 0.45 : 0.20;
-        vec3 diffuse = uColor * (ambient + (1.0 - ambient) * NdotL);
-        gl_FragColor = vec4(diffuse + vec3(vUv * 0.00005, 0.0), clamp(uOpacity, 0.05, 1.0));
+        float shininess = mix(96.0, 6.0, clamp(uRoughness, 0.0, 1.0));
+        float spec = pow(max(dot(norm, halfVec), 0.0), shininess) * mix(0.18, 0.85, clamp(uMetallic, 0.0, 1.0));
+        float ambient = (uShadingMode == 0) ? 0.42 : 0.22;
+        vec3 baseDiff = uColor * mix(1.0, 0.82, clamp(uMetallic, 0.0, 1.0)) * (ambient + (1.0 - ambient) * NdotL);
+        vec3 specCol = mix(vec3(1.0), uColor + vec3(0.25), clamp(uMetallic, 0.0, 1.0)) * spec;
+        // Case-hardened steel cyan-tinted Fresnel rim sheen
+        float fresnel = pow(1.0 - max(dot(norm, viewDir), 0.0), 3.0);
+        vec3 rimCol = vec3(0.22, 0.62, 0.88) * fresnel * 0.42 * clamp(uCaseHardened, 0.0, 1.0);
+        gl_FragColor = vec4(baseDiff + specCol + rimCol + vec3(vUv * 0.00005, 0.0), clamp(uOpacity, 0.05, 1.0));
       }
     `;
 
@@ -610,6 +665,9 @@
     const uLightDirLoc = gl.getUniformLocation(program, 'uLightDir');
     const uShadingModeLoc = gl.getUniformLocation(program, 'uShadingMode');
     const uOpacityLoc = gl.getUniformLocation(program, 'uOpacity');
+    const uMetallicLoc = gl.getUniformLocation(program, 'uMetallic');
+    const uRoughnessLoc = gl.getUniformLocation(program, 'uRoughness');
+    const uCaseHardenedLoc = gl.getUniformLocation(program, 'uCaseHardened');
 
     // Edge wireframe program for clean lines pass in FLAT_LINES mode
     const wireProgram = gl.createProgram();
@@ -738,6 +796,7 @@
           if (rgb) rp.customColor = rgb;
           if (pr.metallic !== undefined) rp.metallic = Number(pr.metallic);
           if (pr.roughness !== undefined) rp.roughness = Number(pr.roughness);
+          rp.caseHardened = !!pr.case_hardened;
         }
       }
       inputCtrl.setRenderParts(renderParts);
@@ -910,6 +969,25 @@
     });
 
     // Action Pane Controller
+    const assemblyOverlay = new AssemblyOverlayController({
+      toolbarEl: document.getElementById('gp3d-assembly-bar'),
+      ribbonEl: document.getElementById('ribbon-container'),
+      onCommitJoint: async (payload) => {
+        try {
+          const resp = await fetch(`${basePath}/api/toolbar/execute`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: 'JOINT_COMMIT', params: payload })
+          });
+          const res = await resp.json();
+          if (!resp.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+          if (res.document) syncRenderRegistryFromDoc(res.document, res.parts_geometry);
+          console.info('[Joint]', res.message);
+        } catch (err) {
+          alert(`Joint failed: ${err.message}`);
+        }
+      }
+    });
     const actionPane = new ActionPaneUI('action-pane-container');
     actionPane.onParamChange = (key, val, allParams) => {
       if (actionPane.activeTool) {
@@ -917,6 +995,16 @@
         const merged = { ...allParams };
         if (activePartId && !merged.part_id) merged.part_id = activePartId;
         if (selectedPartIds.size > 0 && !merged.part_ids) merged.part_ids = Array.from(selectedPartIds);
+        // Live Ghost Preview for Move / Translate before committing!
+        if (cmd === 'TRANSFORM_MOVE' && activePartId) {
+          assemblyOverlay.setMoveGhost({
+            partId: activePartId,
+            dx: Number(merged.dx_mm || 0),
+            dy: Number(merged.dy_mm || 0),
+            dz: Number(merged.dz_mm || 0),
+          });
+          return;
+        }
         // Only live-stream non-destructive previews; Features & Booleans wait for Commit Operation
         if (cmd.startsWith('FEATURE_') || cmd.startsWith('BOOLEAN_')) return;
         toolbarUI.executeAction(actionPane.activeTool, merged);
@@ -932,10 +1020,12 @@
         const merged = { ...formData };
         if (activePartId && !merged.part_id) merged.part_id = activePartId;
         if (selectedPartIds.size > 0 && !merged.part_ids) merged.part_ids = Array.from(selectedPartIds);
+        if (cmd === 'TRANSFORM_MOVE') assemblyOverlay.clearMoveGhost();
         toolbarUI.executeAction(actionPane.activeTool, merged);
         actionPane.unmount();
       }
     };
+    actionPane.onCancel = () => { assemblyOverlay.clearMoveGhost(); };
 
     // Input Controller with Hierarchical Raycasting & CSnap
     const mockCamera = { position: { x: 250, y: 250, z: 250, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }, lookAt: () => {} };
@@ -944,6 +1034,18 @@
         hasSelection = !!(selectedList && selectedList.length > 0);
         isSelected = !!(hasSelection && selectedList.some((item) => item.type === 'part'));
         if (hasSelection && hit && hit.entityId) {
+          if (assemblyOverlay && assemblyOverlay.overlayActive) {
+            const docPart = currentDocument && currentDocument.parts && currentDocument.parts[hit.entityId];
+            const pos = (docPart && docPart.position_mm) || [0, 0, 0];
+            assemblyOverlay.handleViewportPick({
+              partId: hit.entityId,
+              partName: (docPart && docPart.name) || hit.entityId,
+              kind: currentSelFilter ? currentSelFilter.toLowerCase() : 'part',
+              entityId: hit.subEntityId || hit.entityId,
+              origin: { x: Number(pos[0] || 0), y: Number(pos[1] || 0), z: Number(pos[2] || 0) },
+              normal: { x: 0, y: 0, z: 1 },
+            });
+          }
           activePartId = hit.entityId;
           assemblyTree.setSelected(activePartId);
           const part = getActivePart();
@@ -2314,6 +2416,9 @@
 
         const partOpacity = (part.opacity !== undefined) ? Math.max(0.05, Math.min(1.0, Number(part.opacity))) : 1.0;
         gl.uniform1f(uOpacityLoc, partOpacity);
+        gl.uniform1f(uMetallicLoc, part.metallic !== undefined ? Number(part.metallic) : 0.5);
+        gl.uniform1f(uRoughnessLoc, part.roughness !== undefined ? Number(part.roughness) : 0.4);
+        gl.uniform1f(uCaseHardenedLoc, part.caseHardened ? 1.0 : 0.0);
         if (partOpacity < 0.999) {
           gl.enable(gl.BLEND);
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -2390,6 +2495,53 @@
           }
         }
       }
+      // Ghost Preview wireframe pass for Move/Translate & pending Joint alignment
+      const _drawGhostBox = (center, dims, rgb) => {
+        const hx = Math.max(2, Number(dims[0] || 60) * 0.5);
+        const hy = Math.max(2, Number(dims[1] || 60) * 0.5);
+        const hz = Math.max(2, Number(dims[2] || 60) * 0.5);
+        const cx = Number(center[0] || 0), cy = Number(center[1] || 0), cz = Number(center[2] || 0);
+        const c = [
+          [cx-hx, cy-hy, cz-hz], [cx+hx, cy-hy, cz-hz], [cx+hx, cy+hy, cz-hz], [cx-hx, cy+hy, cz-hz],
+          [cx-hx, cy-hy, cz+hz], [cx+hx, cy-hy, cz+hz], [cx+hx, cy+hy, cz+hz], [cx-hx, cy+hy, cz+hz],
+        ];
+        const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+        const segs = [];
+        for (const [a, b] of edges) {
+          segs.push(c[a][0], c[a][1], c[a][2], 0, 1, 0, 0, 0);
+          segs.push(c[b][0], c[b][1], c[b][2], 0, 1, 0, 0, 0);
+        }
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(segs), gl.DYNAMIC_DRAW);
+        gl.useProgram(wireProgram);
+        gl.uniformMatrix4fv(uWireProjLoc, false, projMatrix);
+        gl.uniformMatrix4fv(uWireViewLoc, false, viewMatrix);
+        gl.uniform3f(uWireColorLoc, rgb[0], rgb[1], rgb[2]);
+        const wp = gl.getAttribLocation(wireProgram, 'position');
+        if (wp >= 0) { gl.enableVertexAttribArray(wp); gl.vertexAttribPointer(wp, 3, gl.FLOAT, false, 32, 0); }
+        gl.drawArrays(gl.LINES, 0, edges.length * 2);
+        gl.deleteBuffer(buf);
+      };
+      if (assemblyOverlay && assemblyOverlay.moveGhost && currentDocument && currentDocument.parts) {
+        const g = assemblyOverlay.moveGhost;
+        const dp = currentDocument.parts[g.partId];
+        if (dp) {
+          const p0 = dp.position_mm || [0, 0, 0];
+          const dm = dp.dimensions_mm || [100, 100, 100];
+          _drawGhostBox([p0[0] + g.dx, p0[1] + g.dy, p0[2] + g.dz], dm, [0.22, 0.90, 0.99]);
+        }
+      }
+      if (assemblyOverlay && assemblyOverlay.overlayActive && assemblyOverlay.picks.length === 2 && currentDocument && currentDocument.parts) {
+        const [dA, dB] = assemblyOverlay.picks;
+        const pB = currentDocument.parts[dB.partId];
+        if (pB) {
+          const sign = assemblyOverlay.flip ? -1 : 1;
+          const off = Number(assemblyOverlay.offset || 0) * sign;
+          const dm = pB.dimensions_mm || [100, 100, 100];
+          _drawGhostBox([dA.origin.x, dA.origin.y, dA.origin.z + off], dm, [0.18, 0.96, 0.56]);
+        }
+      }
       if (vtxStat && totalRenderedVerts > 0) {
         vtxStat.textContent = totalRenderedVerts.toLocaleString();
       }
@@ -2413,5 +2565,22 @@
     <button type="button" id="gp3d-sketch-cancel" style="padding:2px 8px;border-radius:4px;border:1px solid #64748b;background:#1e293b;color:#cbd5e1;font-size:10px;cursor:pointer;">Cancel (Esc)</button>
   </div>
   <canvas id="gp3d-sketch-overlay" style="display:none;position:fixed;inset:0;width:100%;height:100%;z-index:15;cursor:crosshair;"></canvas>
+  <div id="gp3d-assembly-bar" role="toolbar" aria-label="Assembly and Joint Overlay">
+    <button type="button" data-role="overlay-toggle" aria-pressed="false" title="Toggle Assembly Overlay Mode (keeps Move/Translate/Rotate, Selection & View active; greys out other tools)">Assembly Mode</button>
+    <button type="button" data-joint="rigid" aria-pressed="false" title="Rigid / Fastened (0 DoF)">Rigid</button>
+    <button type="button" data-joint="revolute" aria-pressed="false" title="Revolute / Hinge (1 Rot DoF)">Revolute</button>
+    <button type="button" data-joint="slider" aria-pressed="false" title="Slider / Prismatic (1 Trans DoF)">Slider</button>
+    <button type="button" data-joint="cylindrical" aria-pressed="false" title="Cylindrical (1 Trans + 1 Rot)">Cylindrical</button>
+    <button type="button" data-joint="planar" aria-pressed="false" title="Planar (2 Trans + 1 Rot)">Planar</button>
+    <button type="button" data-joint="ball" aria-pressed="false" title="Ball / Spherical (3 Rot DoF)">Ball</button>
+    <button type="button" data-joint="pin_slot" aria-pressed="false" title="Pin-Slot (1 Trans + 1 Rot)">Pin-Slot</button>
+    <div data-role="joint-controls" style="display:none;align-items:center;gap:5px;border-left:1px solid rgba(148,163,184,0.35);padding-left:6px;">
+      <button type="button" data-role="joint-flip" aria-pressed="false" title="Flip joint alignment">Flip</button>
+      <input type="number" data-role="joint-offset" class="j-offset" step="1" value="0" title="Offset along joint normal (mm)" placeholder="mm" />
+      <button type="button" data-role="joint-commit" disabled style="background:#0369a1;border-color:#38bdf8;color:#fff;">Commit</button>
+      <button type="button" data-role="joint-cancel">Clear</button>
+      <span class="j-status" data-role="joint-status"></span>
+    </div>
+  </div>
 </body>
 </html>

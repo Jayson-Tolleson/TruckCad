@@ -278,6 +278,25 @@ export class AssemblyTreeUI {
       }
     }
 
+    const joints = Array.isArray(docData.joints) ? docData.joints : [];
+    if (joints.length > 0) {
+      topLevel.push({
+        id: 'joints_root',
+        name: `Joints (${joints.length})`,
+        type: 'JOINTS_FOLDER',
+        visible: true,
+        expanded: this.expandedState.has('joints_root') ? this.expandedState.get('joints_root') : true,
+        children: joints.map((j) => ({
+          id: j.id,
+          name: `${String(j.joint_type || 'rigid').toUpperCase()} · ${j.part_a_name || j.part_a} ↔ ${j.part_b_name || j.part_b}`,
+          type: 'JOINT',
+          visible: true,
+          expanded: false,
+          children: [],
+          jointData: j
+        }))
+      });
+    }
     this.treeData.children = topLevel;
     this.treeData.expanded = this.expandedState.has('assy_root') ? this.expandedState.get('assy_root') : true;
 
@@ -464,6 +483,8 @@ export class AssemblyTreeUI {
     else if (node.meshType === 'sketch') { iconType = 'pen-tool'; typeTag = '[SK]'; }
     else if (node.type === 'SUBPART') { iconType = 'component'; typeTag = node.breakoutKind === 'brep_solid' ? '[B]' : '[S]'; }
     else if (node.type === 'DRAFT_OBJECT') { iconType = 'minus'; typeTag = '[D]'; }
+    else if (node.type === 'JOINTS_FOLDER') { iconType = 'link-2'; typeTag = '[J]'; }
+    else if (node.type === 'JOINT') { iconType = 'link'; typeTag = '[J]'; }
     else if (node.type === 'FEATURE') { iconType = 'git-branch'; typeTag = '[F]'; }
 
     const tagEl = document.createElement('span');
@@ -528,7 +549,7 @@ export class AssemblyTreeUI {
       rightSection.appendChild(splitBtn);
     }
 
-    if (node.type !== 'FEATURE' && node.type !== 'DRAFT_OBJECT') {
+    if (node.type !== 'FEATURE' && node.type !== 'DRAFT_OBJECT' && node.type !== 'JOINT' && node.type !== 'JOINTS_FOLDER') {
       const eyeBtn = document.createElement('span');
       eyeBtn.style.cursor = 'pointer';
       eyeBtn.style.display = 'inline-flex';

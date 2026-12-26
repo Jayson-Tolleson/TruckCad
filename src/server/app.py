@@ -338,8 +338,238 @@ async def execute_toolbar_action():
             m = _re.search(r"([0-9]+\.?[0-9]*)\s*g/cm", mat_label)
             if m:
                 part.density_g_cm3 = float(m.group(1))
+            _mat_pbr = {
+                "Structural Steel":        ("#8c99a6", 0.85, 0.36, 1.0, False),
+                "Spring Steel 5160":       ("#4f5d75", 0.90, 0.28, 1.0, False),
+                "Case-Hardened Steel 8620":("#5c6b7a", 0.95, 0.20, 1.0, True),
+                "Aluminum 6061-T6":        ("#c8d1da", 0.88, 0.26, 1.0, False),
+                "Aluminum 7075-T6":        ("#bcc6d0", 0.90, 0.22, 1.0, False),
+                "Aluminum 5052-H32":       ("#cfd6dd", 0.84, 0.32, 1.0, False),
+                "Aluminum 2024-T3":        ("#c2cbd4", 0.89, 0.24, 1.0, False),
+                "Cast Aluminum A356":      ("#aeb6bf", 0.72, 0.50, 1.0, False),
+                "Titanium Ti-6Al-4V":      ("#8b8780", 0.88, 0.30, 1.0, False),
+                "Brass C360":              ("#d9ae40", 0.92, 0.24, 1.0, False),
+                "Delrin POM":              ("#ecebe6", 0.04, 0.55, 1.0, False),
+                "ABS":                     ("#475569", 0.02, 0.62, 1.0, False),
+                "Nylon 6/6 PA66":          ("#dfd9c8", 0.03, 0.58, 1.0, False),
+                "Polycarbonate PC":        ("#cfe8f7", 0.05, 0.14, 0.58, False),
+                "HDPE":                    ("#d5dde5", 0.02, 0.70, 1.0, False),
+                "UHMW-PE":                 ("#f1f5f9", 0.02, 0.66, 1.0, False),
+                "PTFE Teflon":             ("#f8fafc", 0.01, 0.34, 1.0, False),
+                "TPU 95A Elastomer":       ("#334155", 0.01, 0.82, 1.0, False),
+            }
+            for mk, (chex, met, rgh, opc, ch) in _mat_pbr.items():
+                if mk.lower() in mat_label.lower():
+                    part.params["color_hex"] = chex
+                    part.params["metallic"] = met
+                    part.params["roughness"] = rgh
+                    part.params["opacity"] = opc
+                    part.params["case_hardened"] = ch
+                    break
             cad_document.mutate_sequence()
             return jsonify(_document_response(modified_part_id=part.part_id, material=part.material, density=part.density_g_cm3))
+
+    elif command == "METALLURGY_CASE_HARDEN":
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if not part:
+            return jsonify({"status": "error", "error": "Select a part first to apply Case Hardening."}), 400
+        _push_document_undo()
+        proc = str(params.get("process") or "Carburizing")
+        depth = max(0.05, float(params.get("case_depth_mm", 1.2)))
+        hrc = max(20.0, min(72.0, float(params.get("target_hrc", 60.0))))
+        part.params["case_hardened"] = True
+        part.params["heat_treat_process"] = proc
+        part.params["case_depth_mm"] = depth
+        part.params["target_hrc"] = hrc
+        part.params["color_hex"] = "#566778"
+        part.params["metallic"] = 0.95
+        part.params["roughness"] = 0.19
+        from src.core.document import FeatureNode
+        part.feature_dag.add_feature(FeatureNode(
+            feature_id=f"{part.part_id}_case_harden_{len(part.feature_dag.nodes)+1}",
+            name=f"Case Harden ({proc} {depth:.1f}mm / {hrc:.0f} HRC)",
+            feature_type="CASE_HARDEN",
+            parameters={"process": proc, "case_depth_mm": depth, "target_hrc": hrc},
+        ))
+        cad_document.mutate_sequence()
+        return jsonify(_document_response(modified_part_id=part.part_id, message=f"Applied {proc} case hardening ({depth:.1f} mm, {hrc:.0f} HRC) to {part.name}"))
+
+    elif command == "GEAR_CREATE":
+        gear_type = str(params.get("gear_type") or "Spur")
+        mod = max(0.5, float(params.get("module_mm", 3.0)))
+        teeth = max(6, min(120, int(params.get("teeth", 24))))
+        face_w = max(1.0, float(params.get("face_width_mm", 20.0)))
+        bore_d = max(0.0, float(params.get("bore_dia_mm", 20.0)))
+        helix_deg = float(params.get("helix_angle_deg", 15.0)) if gear_type == "Helical" else 0.0
+        bevel_taper = 0.72 if gear_type == "Bevel" else 1.0
+
+        pitch_r = (mod * teeth) * 0.5
+        outer_r = pitch_r + mod
+        root_r = max(1.0, pitch_r - 1.25 * mod)
+        bore_r = min(max(0.0, bore_d * 0.5), root_r - 1.0)
+
+        # Pure-NumPy toothed 3D gear mesh (4 angular samples per tooth, top + bottom + outer + bore walls)
+        n_pts = teeth * 4
+        angles = np.linspace(0.0, 2.0 * np.pi, n_pts, endpoint=False)
+        radii = np.empty(n_pts, dtype=np.float32)
+        for i in range(teeth):
+            base = i * 4
+            radii[base + 0] = root_r
+            radii[base + 1] = outer_r
+            radii[base + 2] = outer_r
+            radii[base + 3] = root_r
+        twist_rad = math.radians(helix_deg) * (face_w / max(pitch_r, 1.0)) * 0.5
+        z0, z1 = -face_w * 0.5, face_w * 0.5
+
+        bot_outer = np.stack([radii * np.cos(angles), radii * np.sin(angles), np.full(n_pts, z0)], axis=1)
+        top_outer = np.stack([radii * bevel_taper * np.cos(angles + twist_rad), radii * bevel_taper * np.sin(angles + twist_rad), np.full(n_pts, z1)], axis=1)
+        if bore_r > 0.2:
+            bot_inner = np.stack([bore_r * np.cos(angles), bore_r * np.sin(angles), np.full(n_pts, z0)], axis=1)
+            top_inner = np.stack([bore_r * np.cos(angles), bore_r * np.sin(angles), np.full(n_pts, z1)], axis=1)
+        else:
+            bot_inner = np.zeros((n_pts, 3), dtype=np.float32); bot_inner[:, 2] = z0
+            top_inner = np.zeros((n_pts, 3), dtype=np.float32); top_inner[:, 2] = z1
+
+        pos = np.vstack([bot_outer, top_outer, bot_inner, top_inner]).astype(np.float32)
+        # offsets: 0=bot_outer, n=top_outer, 2n=bot_inner, 3n=top_inner
+        faces_l = []
+        for i in range(n_pts):
+            j = (i + 1) % n_pts
+            # outer tooth wall
+            faces_l.append((i, j, n_pts + j)); faces_l.append((i, n_pts + j, n_pts + i))
+            # top ring
+            faces_l.append((n_pts + i, n_pts + j, 3 * n_pts + j)); faces_l.append((n_pts + i, 3 * n_pts + j, 3 * n_pts + i))
+            # bottom ring
+            faces_l.append((j, i, 2 * n_pts + i)); faces_l.append((j, 2 * n_pts + i, 2 * n_pts + j))
+            # bore inner wall
+            if bore_r > 0.2:
+                faces_l.append((2 * n_pts + j, 2 * n_pts + i, 3 * n_pts + i)); faces_l.append((2 * n_pts + j, 3 * n_pts + i, 3 * n_pts + j))
+        faces = np.asarray(faces_l, dtype=np.uint32)
+        fn = np.cross(pos[faces[:, 1]] - pos[faces[:, 0]], pos[faces[:, 2]] - pos[faces[:, 0]])
+        vn = np.zeros_like(pos, dtype=np.float32)
+        np.add.at(vn, faces[:, 0], fn); np.add.at(vn, faces[:, 1], fn); np.add.at(vn, faces[:, 2], fn)
+        ln = np.linalg.norm(vn, axis=1, keepdims=True)
+        vn = np.divide(vn, np.where(ln > 1e-8, ln, 1.0)).astype(np.float32)
+        uv = np.zeros((len(pos), 2), dtype=np.float32)
+        interleaved = np.hstack([pos, vn, uv]).astype(np.float32)
+        area_cm2 = float(0.5 * np.linalg.norm(fn, axis=1).sum()) / 100.0
+        vol_cm3 = (math.pi * (pitch_r ** 2 - bore_r ** 2) * face_w) / 1000.0
+
+        _push_document_undo()
+        offset_x = len(cad_document.parts) * max(outer_r * 2.2, 80.0)
+        new_part = cad_document.add_part(
+            name=f"{gear_type}_Gear_M{mod:g}_Z{teeth}",
+            dimensions_mm=(outer_r * 2.0, outer_r * 2.0, face_w),
+            volume_cm3=vol_cm3,
+            surface_area_cm2=area_cm2,
+            mesh_type="imported_mesh",
+            params={
+                "is_gear": True,
+                "gear_type": gear_type,
+                "module_mm": mod,
+                "teeth": teeth,
+                "face_width_mm": face_w,
+                "bore_dia_mm": bore_d,
+                "color_hex": "#8c99a6",
+                "metallic": 0.88,
+                "roughness": 0.28,
+                "opacity": 1.0,
+            },
+            position_mm=[offset_x, 0.0, 0.0],
+        )
+        new_part.mesh_vertices = interleaved
+        new_part.mesh_indices = faces.reshape(-1)
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {gear_type} gear: M={mod:g}, Z={teeth}, OD={outer_r*2:.1f} mm"))
+
+    elif command == "JOINT_COMMIT":
+        datum_a = params.get("datum_a") or {}
+        datum_b = params.get("datum_b") or {}
+        part_a_id = datum_a.get("partId") or params.get("part_a")
+        part_b_id = datum_b.get("partId") or params.get("part_b")
+        part_a = cad_document.parts.get(part_a_id)
+        part_b = cad_document.parts.get(part_b_id)
+        if not part_a or not part_b:
+            return jsonify({"status": "error", "error": "Pick two valid parts before committing a joint."}), 400
+        if part_a_id == part_b_id:
+            return jsonify({"status": "error", "error": "Cannot join a part to itself."}), 400
+
+        joint_type = str(params.get("joint_type") or "rigid").lower()
+        flip = bool(params.get("flip", False))
+        offset = float(params.get("offset", 0.0))
+        _push_document_undo()
+
+        # Compute deterministic alignment: place part_b datum against part_a datum + offset along normal
+        norm = datum_a.get("normal") or [0.0, 0.0, 1.0]
+        if isinstance(norm, dict):
+            nx, ny, nz = float(norm.get("x", 0.0)), float(norm.get("y", 0.0)), float(norm.get("z", 1.0))
+        else:
+            nx, ny, nz = float(norm[0]), float(norm[1]), float(norm[2])
+        nlen = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+        nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+        sign = -1.0 if flip else 1.0
+
+        oa = datum_a.get("origin") or part_a.position_mm
+        if isinstance(oa, dict):
+            ax, ay, az = float(oa.get("x", 0.0)), float(oa.get("y", 0.0)), float(oa.get("z", 0.0))
+        else:
+            ax, ay, az = float(oa[0]), float(oa[1]), float(oa[2])
+
+        target_pos = [ax + nx * sign * offset, ay + ny * sign * offset, az + nz * sign * offset]
+        part_b.position_mm = target_pos
+        if flip:
+            part_b.rotation_deg[1] = (part_b.rotation_deg[1] + 180.0) % 360.0
+
+        if not hasattr(cad_document, "joints"):
+            cad_document.joints = []
+        joint_id = f"joint_{len(cad_document.joints) + 1:03d}"
+        joint_node = {
+            "id": joint_id,
+            "joint_type": joint_type,
+            "part_a": part_a_id,
+            "part_b": part_b_id,
+            "part_a_name": part_a.name,
+            "part_b_name": part_b.name,
+            "datum_a": datum_a,
+            "datum_b": datum_b,
+            "flip": flip,
+            "offset": offset,
+            "drive_value": 0.0,
+        }
+        cad_document.joints.append(joint_node)
+        cad_document.mutate_sequence()
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(joint=joint_node, message=f"Committed {joint_type.title()} joint: {part_a.name} ↔ {part_b.name}"))
+
+    elif command == "JOINT_DELETE":
+        jid = params.get("joint_id")
+        if hasattr(cad_document, "joints") and jid:
+            _push_document_undo()
+            cad_document.joints = [j for j in cad_document.joints if j.get("id") != jid]
+            cad_document.mutate_sequence()
+        return jsonify(_document_response(deleted_joint_id=jid))
+
+    elif command == "JOINT_DRIVE":
+        jid = params.get("joint_id")
+        drive_val = float(params.get("drive_value", 0.0))
+        if hasattr(cad_document, "joints") and jid:
+            joint = next((j for j in cad_document.joints if j.get("id") == jid), None)
+            if joint:
+                joint["drive_value"] = drive_val
+                pb = cad_document.parts.get(joint["part_b"])
+                if pb:
+                    jt = joint.get("joint_type")
+                    if jt in ("revolute", "cylindrical", "ball"):
+                        pb.rotation_deg[2] = drive_val
+                    elif jt in ("slider", "pin_slot"):
+                        pb.position_mm[0] = drive_val
+                cad_document.mutate_sequence()
+                v, idx_buf = cad_document.get_combined_geometry()
+                await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response())
 
     elif command == "VIEW_APPEARANCE":
         target_pid = params.get("part_id")

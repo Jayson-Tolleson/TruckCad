@@ -548,6 +548,7 @@ class CADDocument:
                 }
                 for pid, p in self.parts.items()
             },
+            "joints": list(getattr(self, "joints", [])),
             "undo_count": len(self.journal.undo_stack),
             "redo_count": len(self.journal.redo_stack),
         }

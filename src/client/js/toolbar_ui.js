@@ -87,6 +87,8 @@ export class ToolbarUI {
         const btn = document.createElement('button');
         btn.className = 'tool-btn';
         btn.id = tool.id || `btn-${Math.random().toString(36).substring(2, 7)}`;
+        btn.dataset.command = tool.command || tool.id || '';
+        btn.dataset.category = cat;
         btn.title = `${tool.tooltip || tool.label || ''} ${tool.hotkey ? '(' + tool.hotkey + ')' : ''}`;
         
         const icon = this.sanitizeIcon(tool.icon);
