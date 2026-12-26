@@ -1474,6 +1474,27 @@ async def run_cadquery_script():
         interpreter = next((c.resolve() for c in candidates if c.is_file() and os.access(c, os.X_OK)), _Path(sys.executable))
 
         work_dir = _Path(tempfile.mkdtemp(prefix="gp3d_script_"))
+        # Legacy-script auto-heal: if an older generated script has {'kind': 'unknown', ...},
+        # infer 'cylinder' / 'cone' / 'sphere' from its geometric fields so real solids build.
+        if "'kind': 'unknown'" in code or '"kind": "unknown"' in code:
+            import ast as _ast
+            import re as _re
+            def _heal_prim_line(m):
+                raw = m.group(0)
+                try:
+                    d = _ast.literal_eval(raw.rstrip(","))
+                except Exception:
+                    return raw
+                if isinstance(d, dict) and d.get("kind") == "unknown":
+                    if "ref_radius" in d and "half_angle_deg" in d:
+                        d["kind"] = "cone"
+                    elif "axis" in d and "height" in d and "radius" in d:
+                        d["kind"] = "cylinder"
+                    elif "center" in d and "radius" in d:
+                        d["kind"] = "sphere"
+                    return repr(d) + ("," if raw.endswith(",") else "")
+                return raw
+            code = _re.sub(r"\{[^{}]*['\"]kind['\"]\s*:\s*['\"]unknown['\"][^{}]*\},?", _heal_prim_line, code)
         user_script = work_dir / "user_script.py"
         user_script.write_text(code, encoding="utf-8")
 
