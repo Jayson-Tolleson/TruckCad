@@ -75,7 +75,8 @@ class DrivetrainExporter:
         mass_lbs = mass_kg * 2.20462
 
         step_path = os.path.join(self.step_dir, f"{part_id}_{part_name}.step")
-        if export_individual_step:
+        do_export_step = export_individual_step or (os.environ.get("TRUCKCAD_EXPORT_ALL_STEPS", "1") == "1")
+        if do_export_step:
             configure_compact_step_export(schema=self.step_schema, keep_pcurves=self.keep_pcurves)
             cq.exporters.export(solid, step_path, exportType="STEP")
 
@@ -94,7 +95,7 @@ class DrivetrainExporter:
                 volume_cm3=round(vol_cm3, 3),
                 mass_kg=round(mass_kg, 3),
                 mass_lbs=round(mass_lbs, 3),
-                step_file=step_path if export_individual_step else "INCLUDED_IN_ASSEMBLY_ONLY",
+                step_file=step_path if do_export_step else "INCLUDED_IN_ASSEMBLY_ONLY",
                 notes=notes,
             )
         )

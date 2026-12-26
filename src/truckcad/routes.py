@@ -903,6 +903,323 @@ async def get_built_assembly_file(job_id: str):
         return _error(exc, 500)
 
 
+
+def _build_cadquery_script(
+    part_id: str,
+    part_name: str,
+    source_name: str,
+    bbox_min: list[float],
+    bbox_max: list[float],
+    extents: list[float],
+    volume_cm3: float,
+    vertex_count: int,
+    tri_count: int,
+    primitives: list[dict],
+) -> str:
+    """Generate an editable CadQuery Python module from mesh bounds & fitted primitives."""
+    cx = (bbox_min[0] + bbox_max[0]) * 0.5
+    cy = (bbox_min[1] + bbox_max[1]) * 0.5
+    cz = (bbox_min[2] + bbox_max[2]) * 0.5
+    lines = [
+        '"""',
+        f'Auto-generated parametric CadQuery template for {part_name} ({part_id}).',
+        f'Source: {source_name}',
+        f'Mesh stats: {vertex_count:,} vertices, {tri_count:,} triangles',
+        f'Bounding box (mm): X={extents[0]:.3f}, Y={extents[1]:.3f}, Z={extents[2]:.3f}',
+        f'Estimated volume: {volume_cm3:.3f} cm^3',
+        f'Detected analytical primitives: {len(primitives)}',
+        '"""',
+        'import math',
+        'import cadquery as cq',
+        '',
+        f'PART_ID = {part_id!r}',
+        f'PART_NAME = {part_name!r}',
+        f'BBOX_MIN_MM = [{bbox_min[0]:.4f}, {bbox_min[1]:.4f}, {bbox_min[2]:.4f}]',
+        f'BBOX_MAX_MM = [{bbox_max[0]:.4f}, {bbox_max[1]:.4f}, {bbox_max[2]:.4f}]',
+        f'EXTENTS_MM = [{extents[0]:.4f}, {extents[1]:.4f}, {extents[2]:.4f}]',
+        f'CENTER_MM = [{cx:.4f}, {cy:.4f}, {cz:.4f}]',
+        '',
+        'DETECTED_PRIMITIVES = [',
+    ]
+    for prim in primitives[:120]:
+        kind = prim.get("kind", "unknown")
+        entry = {"kind": kind}
+        for key in ("radius", "height", "ref_radius", "half_angle_deg", "is_full", "arc_span_rad"):
+            if key in prim and prim[key] is not None:
+                entry[key] = round(float(prim[key]), 5) if isinstance(prim[key], (int, float)) else prim[key]
+        for key in ("center", "axis", "origin", "apex"):
+            if key in prim and prim[key] is not None:
+                entry[key] = [round(float(v), 5) for v in prim[key]]
+        lines.append(f'    {entry!r},')
+    lines += [
+        ']',
+        '',
+        '',
+        'def _align_vector(axis):',
+        '    ax, ay, az = axis',
+        '    norm = math.sqrt(ax * ax + ay * ay + az * az) or 1.0',
+        '    return cq.Vector(ax / norm, ay / norm, az / norm)',
+        '',
+        '',
+        'def build_envelope() -> cq.Workplane:',
+        '    """Bounding-box datum envelope in vehicle/source coordinates (mm)."""',
+        '    return (',
+        '        cq.Workplane("XY")',
+        '        .box(max(EXTENTS_MM[0], 0.1), max(EXTENTS_MM[1], 0.1), max(EXTENTS_MM[2], 0.1))',
+        '        .translate(tuple(CENTER_MM))',
+        '    )',
+        '',
+        '',
+        'def build_primitives() -> list[cq.Workplane]:',
+        '    """Construct CadQuery solids for every detected cylinder, cone, and sphere."""',
+        '    solids = []',
+        '    for prim in DETECTED_PRIMITIVES:',
+        '        kind = prim.get("kind")',
+        '        try:',
+        '            if kind == "cylinder":',
+        '                r = max(float(prim.get("radius", 1.0)), 0.05)',
+        '                h = max(float(prim.get("height", 1.0)), 0.05)',
+        '                origin = tuple(prim.get("origin") or prim.get("center") or CENTER_MM)',
+        '                axis = _align_vector(prim.get("axis") or [0.0, 0.0, 1.0])',
+        '                solids.append(cq.Workplane(cq.Plane(origin=origin, normal=axis)).circle(r).extrude(h))',
+        '            elif kind == "sphere":',
+        '                r = max(float(prim.get("radius", 1.0)), 0.05)',
+        '                center = tuple(prim.get("center") or CENTER_MM)',
+        '                solids.append(cq.Workplane("XY").sphere(r).translate(center))',
+        '            elif kind == "cone":',
+        '                r1 = max(float(prim.get("ref_radius", 1.0)), 0.05)',
+        '                h = max(float(prim.get("height", 5.0)), 0.05)',
+        '                half = math.radians(max(1.0, min(85.0, float(prim.get("half_angle_deg", 15.0)))))',
+        '                r2 = max(0.05, r1 + h * math.tan(half))',
+        '                origin = tuple(prim.get("origin") or CENTER_MM)',
+        '                axis = _align_vector(prim.get("axis") or [0.0, 0.0, 1.0])',
+        '                solids.append(cq.Workplane(cq.Plane(origin=origin, normal=axis)).add(cq.Solid.makeCone(r1, r2, h)))',
+        '        except Exception:',
+        '            continue',
+        '    return solids',
+        '',
+        '',
+        'def build_part() -> cq.Assembly:',
+        '    """Return the reconstructed CadQuery assembly (envelope + detected primitives)."""',
+        '    asm = cq.Assembly(name=f"{PART_ID}_{PART_NAME}")',
+        '    asm.add(build_envelope(), name="envelope", color=cq.Color(0.55, 0.65, 0.78, 0.35))',
+        '    for idx, solid in enumerate(build_primitives(), start=1):',
+        '        asm.add(solid, name=f"primitive_{idx:03d}", color=cq.Color(0.18, 0.62, 0.96, 1.0))',
+        '    return asm',
+        '',
+        '',
+        'if __name__ == "__main__":',
+        '    result = build_part()',
+        '    out_step = f"{PART_ID}_{PART_NAME}_cadquery.step"',
+        '    result.save(out_step, exportType="STEP")',
+        '    print(f"Saved {out_step}")',
+        '',
+    ]
+    return "\n".join(lines)
+
+
+def _run_to_cadquery_job(job_id: str, project_id: str, part_id: str) -> None:
+    log_lines = deque(maxlen=200)
+
+    def _log(msg: str, stage: Optional[str] = None, percent: Optional[int] = None, detail: Optional[str] = None) -> None:
+        ts = time.strftime("%H:%M:%S")
+        log_lines.append(f"[{ts}] {msg}")
+        fields: Dict[str, Any] = {"log_tail": "\n".join(log_lines)}
+        if stage is not None:
+            fields["stage"] = stage
+        if percent is not None:
+            fields["percent"] = int(max(0, min(100, percent)))
+        if detail is not None:
+            fields["detail"] = detail
+        _update_job(job_id, **fields)
+
+    try:
+        import numpy as np
+        from src.importers import get_importer_for_extension
+        from src.core.primitive_fitter import detect_analytical_primitives
+
+        source = manager.source_path(part_id, project_id)
+        part = manager.get_part(part_id, project_id)
+        _log(f"Reading {source.name} for CadQuery reconstruction...", "READING", 10, f"Reading {source.name}")
+        importer = get_importer_for_extension(source.suffix.lower())
+        result = importer.import_bytes(source.read_bytes(), filename=source.name)
+        verts = np.ascontiguousarray(result.vertices, dtype=np.float32)
+        indices = np.ascontiguousarray(result.indices, dtype=np.uint32).reshape(-1)
+        if not len(verts) or not len(indices):
+            raise RuntimeError("No triangle geometry found in source file")
+
+        positions = verts[:, :3]
+        tris = indices.reshape((-1, 3))
+        bbox_min = positions.min(axis=0).tolist()
+        bbox_max = positions.max(axis=0).tolist()
+        extents = (positions.max(axis=0) - positions.min(axis=0)).tolist()
+        vol_cm3 = float(getattr(result, "volume_cm3", 0.0) or 0.0)
+
+        _log(f"Fitting analytical primitives on {len(positions):,} verts / {len(tris):,} tris...", "FITTING", 45, "Detecting cylinders, cones & spheres")
+
+        def _pcb(stage_name: str, detail_msg: str = "", pct: int = 0) -> None:
+            mapped = 45 + int(0.40 * max(0, min(100, pct)))
+            _log(f"{stage_name}: {detail_msg}" if detail_msg else stage_name, "FITTING", mapped, detail_msg or stage_name)
+
+        fitted, _remaining = detect_analytical_primitives(positions, tris, progress_cb=_pcb)
+        _log(f"Detected {len(fitted)} analytical primitive(s)", "GENERATING", 88, f"Writing CadQuery script ({len(fitted)} primitives)")
+
+        script_rel = f"cadquery/{part['category']}/{part_id}_{source.stem}.py"
+        script_path = manager.project_file_path(script_rel, project_id)
+        script_text = _build_cadquery_script(
+            part_id=part_id,
+            part_name=part.get("name") or source.stem,
+            source_name=source.name,
+            bbox_min=bbox_min,
+            bbox_max=bbox_max,
+            extents=extents,
+            volume_cm3=vol_cm3,
+            vertex_count=int(len(positions)),
+            tri_count=int(len(tris)),
+            primitives=fitted,
+        )
+        script_path.write_text(script_text, encoding="utf-8")
+
+        def update(record, _project_dir):
+            record["cadquery_source"] = script_rel
+            record["cadquery_primitives_count"] = len(fitted)
+            record.setdefault("revisions", []).append({
+                "revision": record.get("revision", "A"),
+                "type": "CADQUERY_TEMPLATE",
+                "file": script_rel,
+                "created_at": utc_now(),
+            })
+
+        updated = manager.update_part(part_id, update, project_id)
+        _log(f"Saved CadQuery script: {script_rel}", "COMPLETE", 100, f"Created {script_path.name} ({len(fitted)} primitives)")
+        _update_job(job_id, part=updated, cadquery_source=script_rel, primitive_count=len(fitted), return_code=0)
+    except Exception as exc:
+        _log(f"ERROR: {type(exc).__name__}: {exc}", "FAILED", 100, f"CadQuery generation failed: {exc}")
+        _update_job(job_id, error=str(exc), return_code=1)
+
+
+@truckcad_bp.post("/parts/<part_id>/to-cadquery")
+async def generate_cadquery_part(part_id: str):
+    project_id = _active_or_error()
+    if not project_id:
+        return _error("Create or open a TruckCAD project first", 409)
+    try:
+        manager.get_part(part_id, project_id)
+    except TruckCADError as exc:
+        return _error(exc, 404)
+    job_id = "truckcad_cq_" + uuid.uuid4().hex[:10]
+    _new_job(job_id, "CADQUERY_GENERATION", f"Queued CadQuery script generation for {part_id}")
+    thread = threading.Thread(target=_run_to_cadquery_job, args=(job_id, project_id, part_id), daemon=True)
+    thread.start()
+    return jsonify({"status": "accepted", "job_id": job_id, "part_id": part_id}), 202
+
+
+@truckcad_bp.get("/parts/<part_id>/cadquery")
+async def get_part_cadquery_script(part_id: str):
+    try:
+        project_id = manager.active_project_id()
+        part = manager.get_part(part_id, project_id)
+        rel = part.get("cadquery_source")
+        if not rel:
+            return _error("No CadQuery script generated for this part yet", 404)
+        path = manager.project_file_path(rel, project_id)
+        if not path.is_file():
+            return _error("CadQuery script file is missing", 404)
+        return jsonify({
+            "status": "success",
+            "part_id": part_id,
+            "file": rel,
+            "filename": path.name,
+            "content": path.read_text(encoding="utf-8"),
+        })
+    except TruckCADError as exc:
+        return _error(exc, 404)
+    except Exception as exc:
+        return _error(exc, 500)
+
+
+@truckcad_bp.post("/builds/<job_id>/register-parts")
+async def register_build_parts(job_id: str):
+    """Register individual STEP parts exported by a completed drivetrain build into manifest['parts']."""
+    project_id = _active_or_error()
+    if not project_id:
+        return _error("No active TruckCAD project", 404)
+    try:
+        manifest = manager._load_manifest(project_id)
+        build = next((b for b in manifest.get("builds", []) if b.get("job_id") == job_id), None)
+        if not build:
+            return _error("Build not found", 404)
+        step_dir = manager.project_file_path(f"generated/STEP/Drivetrain_{job_id}", project_id)
+        bom_path = manager.project_file_path(build["bom"], project_id) if build.get("bom") else None
+        if not step_dir.is_dir():
+            return _error("Build STEP directory is missing", 404)
+
+        bom_map = {}
+        if bom_path and bom_path.is_file():
+            bom_data = json.loads(bom_path.read_text(encoding="utf-8"))
+            for item in bom_data.get("parts") or []:
+                fname = Path(str(item.get("step_file") or "")).name
+                if fname:
+                    bom_map[fname] = item
+                bom_map[f"{item.get('part_id')}_{item.get('part_name')}.step"] = item
+
+        existing_sources = {
+            p.get("source_build_key") for p in manifest.get("parts", []) if p.get("source_build_key")
+        }
+        registered = []
+        skipped = 0
+
+        for step_file in sorted(step_dir.glob("*.step")):
+            if step_file.name == "Full_Drivetrain.step":
+                continue
+            key = f"{job_id}:{step_file.name}"
+            if key in existing_sources:
+                skipped += 1
+                continue
+            meta = bom_map.get(step_file.name) or {}
+            sub_asm = str(meta.get("sub_assembly") or "Drivetrain")
+            category = "Electrical" if "12v" in sub_asm.lower() or "harness" in sub_asm.lower() else "Drivetrain"
+            with step_file.open("rb") as fh:
+                rec = await asyncio.to_thread(
+                    manager.add_source_stream,
+                    step_file.name,
+                    fh,
+                    category,
+                    sub_asm,
+                    project_id,
+                )
+
+            def _attach_meta(record, _pd, _key=key, _meta=meta, _jid=job_id):
+                record["source_build_key"] = _key
+                record["source_build_job_id"] = _jid
+                if _meta:
+                    record["material"] = _meta.get("material_name") or _meta.get("material_code")
+                    record["bom_metadata"] = {
+                        "bom_part_id": _meta.get("part_id"),
+                        "sub_assembly": _meta.get("sub_assembly"),
+                        "material_code": _meta.get("material_code"),
+                        "mass_kg": _meta.get("mass_kg"),
+                        "volume_cm3": _meta.get("volume_cm3"),
+                        "notes": _meta.get("notes"),
+                    }
+
+            rec = manager.update_part(rec["part_id"], _attach_meta, project_id)
+            registered.append(rec)
+
+        return jsonify({
+            "status": "success",
+            "job_id": job_id,
+            "registered_count": len(registered),
+            "skipped_count": skipped,
+            "project": manager.get_project(project_id),
+        })
+    except TruckCADError as exc:
+        return _error(exc, 404)
+    except Exception as exc:
+        current_app.logger.exception("Register build parts failed")
+        return _error(exc, 500)
+
+
 @truckcad_bp.get("/jobs/<job_id>")
 async def get_truckcad_job(job_id: str):
     with _build_lock:

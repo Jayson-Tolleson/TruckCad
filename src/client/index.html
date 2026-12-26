@@ -1886,6 +1886,8 @@
     function render(time) {
       const frameStart = performance.now();
       if (draftState.active && draftState.plane) _renderOverlay();
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
       requestAnimationFrame(render);
       frames++;
       if (time - lastTime >= 1000) {
@@ -1898,7 +1900,14 @@
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
       let totalRenderedVerts = 0;
-      for (const [pid, part] of renderParts.entries()) {
+      const orderedRenderEntries = Array.from(renderParts.entries()).sort((a, b) => {
+        const oa = (a[1].opacity !== undefined) ? Number(a[1].opacity) : 1.0;
+        const ob = (b[1].opacity !== undefined) ? Number(b[1].opacity) : 1.0;
+        const ta = oa < 0.999 ? 1 : 0;
+        const tb = ob < 0.999 ? 1 : 0;
+        return ta - tb;
+      });
+      for (const [pid, part] of orderedRenderEntries) {
         if (!part.visible || part.vertexCount === 0) continue;
         totalRenderedVerts += part.vertexCount;
 

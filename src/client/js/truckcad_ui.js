@@ -425,11 +425,13 @@ export class TruckCADUI {
             <button class="tc-btn tc-mini" data-action="inspect-part" data-part="${this.esc(part.part_id)}">Inspect</button>
             ${['.step','.stp'].includes(ext) ? `<button class="tc-btn tc-mini" data-action="optimize-part" data-part="${this.esc(part.part_id)}">Optimize</button>` : ''}
             ${convertTarget ? `<button class="tc-btn tc-mini" data-action="convert-part" data-part="${this.esc(part.part_id)}" data-target="${this.esc(convertTarget)}">To ${convertTarget.toUpperCase()}</button>` : ''}
+            <button class="tc-btn tc-mini" data-action="cadquery-recompute" data-part="${this.esc(part.part_id)}" title="Read mesh & generate parametric CadQuery script">CadQuery Recompute</button>
+            ${part.cadquery_source ? `<button class="tc-btn tc-mini" data-action="view-cadquery" data-part="${this.esc(part.part_id)}" title="Show generated CadQuery .py script">View .py</button>` : ''}
             <button class="tc-btn tc-mini danger" data-action="delete-part" data-part="${this.esc(part.part_id)}" data-name="${this.esc(part.name)}">Delete</button>
           </div>
         </div>`;
       }).join('')}` : `<div class="tc-empty"><strong>No ${this.esc(categoryName)} parts yet</strong>Add original STEP, STL, OBJ, GLB or other supported source files. Each file is registered with its hash and original path.</div>`;
-    const buildRows = builds.slice(-5).reverse().map((build) => `<div class="tc-row"><div class="tc-part-name"><b>${this.esc(build.type || 'Assembly build')}</b><small>${this.esc(build.job_id || '')}</small></div><div>CadQuery</div><div><span class="tc-state good">${this.esc(build.status || 'COMPLETE')}</span></div><div class="tc-part-actions"><span class="tc-state">${this.esc(build.part_count || 0)} parts</span><button class="tc-btn tc-mini" data-action="view-build" data-job="${this.esc(build.job_id || '')}">View assembly</button><button class="tc-btn tc-mini" data-action="download-build" data-job="${this.esc(build.job_id || '')}">Download STEP</button></div></div>`).join('');
+    const buildRows = builds.slice(-5).reverse().map((build) => `<div class="tc-row"><div class="tc-part-name"><b>${this.esc(build.type || 'Assembly build')}</b><small>${this.esc(build.job_id || '')}</small></div><div>CadQuery</div><div><span class="tc-state good">${this.esc(build.status || 'COMPLETE')}</span></div><div class="tc-part-actions"><span class="tc-state">${this.esc(build.part_count || 0)} parts</span><button class="tc-btn tc-mini" data-action="view-build" data-job="${this.esc(build.job_id || '')}">View assembly</button><button class="tc-btn tc-mini" data-action="register-build-parts" data-job="${this.esc(build.job_id || '')}">Import Parts</button><button class="tc-btn tc-mini" data-action="download-build" data-job="${this.esc(build.job_id || '')}">Download STEP</button></div></div>`).join('');
     content.innerHTML = `
       ${workerBanner}
       <div class="tc-grid"><div class="tc-metric"><b>${parts.length}</b><span>REGISTERED PARTS</span></div><div class="tc-metric"><b>${received}</b><span>RECEIVED</span></div><div class="tc-metric"><b>${inspected}</b><span>INSPECTED</span></div><div class="tc-metric"><b>${optimized}</b><span>OCCT OPTIMIZED</span></div></div>
@@ -571,6 +573,28 @@ export class TruckCADUI {
           body: JSON.stringify({ target_format: target })
         });
         this._pollJob(data.job_id, `Convert ${partId} → ${target.toUpperCase()}`);
+      } else if (action === 'register-build-parts') {
+        button.disabled = true;
+        const jobId = button.dataset.job;
+        this._startElapsedTimer();
+        this.setStatus(`Registering individual STEP parts from build ${jobId}…`, false, { stage: 'IMPORT', running: true, indeterminate: true });
+        const data = await this.request(`/builds/${encodeURIComponent(jobId)}/register-parts`, { method: 'POST' });
+        this._stopElapsedTimer();
+        this.setStatus(`Imported ${data.registered_count} part(s) from ${jobId}${data.skipped_count ? ` (${data.skipped_count} already registered)` : ''}.`, false, { stage: 'COMPLETE', percent: 100 });
+        await this.refresh();
+      } else if (action === 'cadquery-recompute') {
+        button.disabled = true;
+        const partId = button.dataset.part;
+        this._startElapsedTimer();
+        this.setStatus(`Starting CadQuery Recompute for ${partId}…`, false, { stage: 'FITTING', running: true, percent: 5 });
+        const data = await this.request(`/parts/${encodeURIComponent(partId)}/to-cadquery`, { method: 'POST' });
+        this._pollJob(data.job_id, `CadQuery Recompute (${partId})`);
+      } else if (action === 'view-cadquery') {
+        const partId = button.dataset.part;
+        const data = await this.request(`/parts/${encodeURIComponent(partId)}/cadquery`);
+        this.setServerLogTail(data.content || '');
+        this.setLogOpen(true);
+        this.setStatus(`Showing ${data.filename} (${partId}) in log drawer — click Copy to copy script.`, false, { stage: 'CADQUERY', percent: 100, skipLog: true });
       } else if (action === 'delete-part') {
         const partId = button.dataset.part;
         const partName = button.dataset.name || partId;
