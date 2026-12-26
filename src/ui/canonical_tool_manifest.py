@@ -1393,10 +1393,12 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 3,
         "legacy_ids": [],
         "schema": [
-            {"key": "kind", "label": "Fastener Type", "type": "select", "options": ["Hex Bolt", "Socket Cap Screw", "Hex Nut", "Flat Washer"], "default": "Hex Bolt"},
+            {"key": "kind", "label": "Fastener Type", "type": "select", "options": ["Hex Bolt", "Socket Cap Screw", "Hex Nut", "Flat Washer", "Sheet Metal Screw", "Wood Screw", "Phillips Flat Head", "Truss Head Screw", "Lag Bolt", "Carriage Bolt"], "default": "Hex Bolt"},
             {"key": "unit_system", "label": "Standard", "type": "select", "options": ["Metric (ISO)", "Imperial (ANSI/SAE)"], "default": "Metric (ISO)"},
             {"key": "size", "label": "Size", "type": "select", "options": ["M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14", "M16", "M20", "M24", "#6-32", "#8-32", "#10-24", "1/4-20", "5/16-18", "3/8-16", "1/2-13", "5/8-11", "3/4-10", "1-8"], "default": "M10"},
-            {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 40.0, "step": 5.0}
+            {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 40.0, "step": 5.0},
+            {"key": "thread_style", "label": "Threads", "type": "select", "options": ["Simple (Cosmetic)", "Complex (3D Helical)"], "default": "Simple (Cosmetic)"},
+            {"key": "quality", "label": "Quality", "type": "select", "options": ["Rough", "Clean", "Mfg"], "default": "Clean"}
         ]
     },
     # 8. Wiring & Electrical Toolbar (24 AWG -> 1000 kcmil)
@@ -1435,6 +1437,43 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         ]
     },
     # 9. PCB Toolbar
+    {
+        "id": "btn-wire-route",
+        "label": "Route Wire",
+        "category": "Wiring & Electrical",
+        "tooltip": "Route a curved 3D wire path between points with bend radius & gauge",
+        "icon": "git-branch",
+        "hotkey": None,
+        "command": "WIRE_ROUTE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "gauge", "label": "Wire Gauge", "type": "select", "options": ["24 AWG", "22 AWG", "20 AWG", "18 AWG", "16 AWG", "14 AWG", "12 AWG", "10 AWG", "8 AWG", "6 AWG", "4 AWG", "2 AWG", "1/0 AWG", "2/0 AWG", "4/0 AWG", "250 kcmil", "500 kcmil", "750 kcmil", "1000 kcmil"], "default": "12 AWG"},
+            {"key": "route_style", "label": "Route Style", "type": "select", "options": ["S-Bend", "90-Deg L-Bend", "U-Loop", "Direct"], "default": "S-Bend"},
+            {"key": "run_x_mm", "label": "Run X (mm)", "type": "number", "default": 220.0, "step": 10.0},
+            {"key": "run_y_mm", "label": "Run Y (mm)", "type": "number", "default": 120.0, "step": 10.0},
+            {"key": "run_z_mm", "label": "Rise Z (mm)", "type": "number", "default": 60.0, "step": 10.0},
+            {"key": "insulation", "label": "Insulation Color", "type": "select", "options": ["Red (+)", "Black (-)", "Yellow", "Green (GND)", "Blue", "Orange (HV)"], "default": "Red (+)"},
+            {"key": "quality", "label": "Quality", "type": "select", "options": ["Rough", "Clean", "Mfg"], "default": "Clean"}
+        ]
+    },
+    {
+        "id": "btn-wire-bundle",
+        "label": "Harness Bundle",
+        "category": "Wiring & Electrical",
+        "tooltip": "Create a loom/sleeve wire harness bundle with P-clamps",
+        "icon": "layers",
+        "hotkey": None,
+        "command": "HARNESS_BUNDLE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "bundle_dia_mm", "label": "Bundle OD (mm)", "type": "number", "default": 19.0, "step": 1.0},
+            {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 360.0, "step": 20.0},
+            {"key": "sleeve", "label": "Sleeve Type", "type": "select", "options": ["Split Loom (Black)", "Braided PET (Dark Gray)", "HV Loom (Orange)", "Heat Shrink (Black)"], "default": "Split Loom (Black)"},
+            {"key": "clamps", "label": "Clamp Count", "type": "number", "default": 3, "step": 1}
+        ]
+    },
     {
         "id": "btn-pcb-board",
         "label": "PCB Board",

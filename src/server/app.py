@@ -485,84 +485,170 @@ async def execute_toolbar_action():
         return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {gear_type} gear: M={mod:g}, Z={teeth}, OD={outer_r*2:.1f} mm"))
 
     elif command == "FASTENER_CREATE":
-        # Accurate ISO Metric (M3-M24) & ANSI/SAE Imperial (#6-1") nominal dimensions (mm)
-        # Tuple: (shank_dia_mm, head_across_flats_mm, head_height_mm, nut_height_mm, washer_od_mm, washer_t_mm)
+        # ISO Metric (M3-M24) & ANSI/SAE Imperial (#6-1") nominal dimensions (mm)
+        # (shank_dia_mm, head_af_mm, head_h_mm, nut_h_mm, washer_od_mm, washer_t_mm, pitch_mm)
         fastener_table = {
-            "M3": (3.0, 5.5, 2.0, 2.4, 7.0, 0.5),
-            "M4": (4.0, 7.0, 2.8, 3.2, 9.0, 0.8),
-            "M5": (5.0, 8.0, 3.5, 4.0, 10.0, 1.0),
-            "M6": (6.0, 10.0, 4.0, 5.0, 12.0, 1.6),
-            "M8": (8.0, 13.0, 5.3, 6.5, 16.0, 1.6),
-            "M10": (10.0, 16.0, 6.4, 8.0, 20.0, 2.0),
-            "M12": (12.0, 18.0, 7.5, 10.0, 24.0, 2.5),
-            "M14": (14.0, 21.0, 8.8, 11.0, 28.0, 2.5),
-            "M16": (16.0, 24.0, 10.0, 13.0, 30.0, 3.0),
-            "M20": (20.0, 30.0, 12.5, 16.0, 37.0, 3.0),
-            "M24": (24.0, 36.0, 15.0, 19.0, 44.0, 4.0),
-            "#6-32": (3.51, 7.94, 2.41, 2.78, 9.53, 0.81),
-            "#8-32": (4.17, 8.73, 2.78, 3.18, 11.11, 0.91),
-            "#10-24": (4.83, 9.53, 3.18, 3.18, 12.70, 1.24),
-            "1/4-20": (6.35, 11.11, 4.17, 5.56, 15.88, 1.65),
-            "5/16-18": (7.94, 12.70, 5.16, 6.75, 17.46, 1.65),
-            "3/8-16": (9.53, 14.29, 6.15, 8.33, 20.64, 1.65),
-            "1/2-13": (12.70, 19.05, 8.13, 11.11, 26.99, 2.41),
-            "5/8-11": (15.88, 23.81, 10.11, 13.89, 33.34, 2.41),
-            "3/4-10": (19.05, 28.58, 12.09, 16.27, 37.31, 3.40),
-            "1-8": (25.40, 38.10, 16.05, 21.83, 50.80, 3.40),
+            "M3": (3.0, 5.5, 2.0, 2.4, 7.0, 0.5, 0.5),
+            "M4": (4.0, 7.0, 2.8, 3.2, 9.0, 0.8, 0.7),
+            "M5": (5.0, 8.0, 3.5, 4.0, 10.0, 1.0, 0.8),
+            "M6": (6.0, 10.0, 4.0, 5.0, 12.0, 1.6, 1.0),
+            "M8": (8.0, 13.0, 5.3, 6.5, 16.0, 1.6, 1.25),
+            "M10": (10.0, 16.0, 6.4, 8.0, 20.0, 2.0, 1.5),
+            "M12": (12.0, 18.0, 7.5, 10.0, 24.0, 2.5, 1.75),
+            "M14": (14.0, 21.0, 8.8, 11.0, 28.0, 2.5, 2.0),
+            "M16": (16.0, 24.0, 10.0, 13.0, 30.0, 3.0, 2.0),
+            "M20": (20.0, 30.0, 12.5, 16.0, 37.0, 3.0, 2.5),
+            "M24": (24.0, 36.0, 15.0, 19.0, 44.0, 4.0, 3.0),
+            "#6-32": (3.51, 7.94, 2.41, 2.78, 9.53, 0.81, 0.79),
+            "#8-32": (4.17, 8.73, 2.78, 3.18, 11.11, 0.91, 0.79),
+            "#10-24": (4.83, 9.53, 3.18, 3.18, 12.70, 1.24, 1.06),
+            "1/4-20": (6.35, 11.11, 4.17, 5.56, 15.88, 1.65, 1.27),
+            "5/16-18": (7.94, 12.70, 5.16, 6.75, 17.46, 1.65, 1.41),
+            "3/8-16": (9.53, 14.29, 6.15, 8.33, 20.64, 1.65, 1.59),
+            "1/2-13": (12.70, 19.05, 8.13, 11.11, 26.99, 2.41, 1.95),
+            "5/8-11": (15.88, 23.81, 10.11, 13.89, 33.34, 2.41, 2.31),
+            "3/4-10": (19.05, 28.58, 12.09, 16.27, 37.31, 3.40, 2.54),
+            "1-8": (25.40, 38.10, 16.05, 21.83, 50.80, 3.40, 3.18),
         }
         kind = str(params.get("kind") or "Hex Bolt")
         unit_sys = str(params.get("unit_system") or "Metric (ISO)")
         size = str(params.get("size") or "M10")
         length_mm = max(3.0, float(params.get("length_mm", 40.0)))
-        d_shank, head_af, head_h, nut_h, w_od, w_t = fastener_table.get(size, fastener_table["M10"])
+        thread_style = str(params.get("thread_style") or "Simple (Cosmetic)")
+        quality = str(params.get("quality") or "Clean")
+        is_complex = "Complex" in thread_style
+        segs = {"Rough": 12, "Clean": 24, "Mfg": 40}.get(quality, 24)
+        d_shank, head_af, head_h, nut_h, w_od, w_t, pitch_mm = fastener_table.get(size, fastener_table["M10"])
         r_shank = d_shank * 0.5
         r_hex = (head_af / math.sqrt(3.0))
 
-        def _make_cyl_part(r_outer, height, z_offset=0.0, segs=24, r_inner=0.0):
-            ang = np.linspace(0.0, 2.0 * np.pi, segs, endpoint=False)
+        def _make_frustum(r_bot, r_top, height, z_offset=0.0, n_seg=24, r_inner=0.0):
+            ang = np.linspace(0.0, 2.0 * np.pi, n_seg, endpoint=False)
             z0, z1 = z_offset, z_offset + height
-            bo = np.stack([r_outer * np.cos(ang), r_outer * np.sin(ang), np.full(segs, z0)], axis=1)
-            to = np.stack([r_outer * np.cos(ang), r_outer * np.sin(ang), np.full(segs, z1)], axis=1)
+            bo = np.stack([r_bot * np.cos(ang), r_bot * np.sin(ang), np.full(n_seg, z0)], axis=1)
+            to = np.stack([r_top * np.cos(ang), r_top * np.sin(ang), np.full(n_seg, z1)], axis=1)
             if r_inner > 0.05:
-                bi = np.stack([r_inner * np.cos(ang), r_inner * np.sin(ang), np.full(segs, z0)], axis=1)
-                ti = np.stack([r_inner * np.cos(ang), r_inner * np.sin(ang), np.full(segs, z1)], axis=1)
+                bi = np.stack([r_inner * np.cos(ang), r_inner * np.sin(ang), np.full(n_seg, z0)], axis=1)
+                ti = np.stack([r_inner * np.cos(ang), r_inner * np.sin(ang), np.full(n_seg, z1)], axis=1)
             else:
-                bi = np.zeros((segs, 3), dtype=np.float32); bi[:, 2] = z0
-                ti = np.zeros((segs, 3), dtype=np.float32); ti[:, 2] = z1
+                bi = np.zeros((n_seg, 3), dtype=np.float32); bi[:, 2] = z0
+                ti = np.zeros((n_seg, 3), dtype=np.float32); ti[:, 2] = z1
             p_arr = np.vstack([bo, to, bi, ti]).astype(np.float32)
             fl = []
-            for i in range(segs):
-                j = (i + 1) % segs
-                fl.append((i, j, segs + j)); fl.append((i, segs + j, segs + i))
-                fl.append((segs + i, segs + j, 3 * segs + j)); fl.append((segs + i, 3 * segs + j, 3 * segs + i))
-                fl.append((j, i, 2 * segs + i)); fl.append((j, 2 * segs + i, 2 * segs + j))
+            for i in range(n_seg):
+                j = (i + 1) % n_seg
+                fl.append((i, j, n_seg + j)); fl.append((i, n_seg + j, n_seg + i))
+                fl.append((n_seg + i, n_seg + j, 3 * n_seg + j)); fl.append((n_seg + i, 3 * n_seg + j, 3 * n_seg + i))
+                fl.append((j, i, 2 * n_seg + i)); fl.append((j, 2 * n_seg + i, 2 * n_seg + j))
                 if r_inner > 0.05:
-                    fl.append((2 * segs + j, 2 * segs + i, 3 * segs + i)); fl.append((2 * segs + j, 3 * segs + i, 3 * segs + j))
+                    fl.append((2 * n_seg + j, 2 * n_seg + i, 3 * n_seg + i)); fl.append((2 * n_seg + j, 3 * n_seg + i, 3 * n_seg + j))
             return p_arr, np.asarray(fl, dtype=np.uint32)
 
+        def _make_threaded_shank(r_maj, length, pitch, z_top=0.0, tapered_tip=False, n_seg=24):
+            max_turns = {"Rough": 10, "Clean": 22, "Mfg": 38}.get(quality, 22)
+            turns = max(4, min(max_turns, int(length / max(pitch, 0.35))))
+            rings = turns * 2 + 1
+            r_min = r_maj * 0.84
+            ang = np.linspace(0.0, 2.0 * np.pi, n_seg, endpoint=False)
+            verts = []
+            for k in range(rings):
+                t = k / float(rings - 1)
+                z = z_top - t * length
+                r_env = r_maj
+                if tapered_tip and t > 0.78:
+                    r_env = r_maj * max(0.08, (1.0 - t) / 0.22)
+                r_ring = r_env if (k % 2 == 0) else (r_env * (r_min / r_maj))
+                ring_v = np.stack([r_ring * np.cos(ang), r_ring * np.sin(ang), np.full(n_seg, z)], axis=1)
+                verts.append(ring_v)
+            verts.append(np.array([[0.0, 0.0, z_top]], dtype=np.float32))
+            verts.append(np.array([[0.0, 0.0, z_top - length]], dtype=np.float32))
+            p_arr = np.vstack(verts).astype(np.float32)
+            tc = rings * n_seg
+            bc = tc + 1
+            fl = []
+            for k in range(rings - 1):
+                o0 = k * n_seg
+                o1 = (k + 1) * n_seg
+                for i in range(n_seg):
+                    j = (i + 1) % n_seg
+                    fl.append((o0 + i, o1 + i, o1 + j))
+                    fl.append((o0 + i, o1 + j, o0 + j))
+            for i in range(n_seg):
+                j = (i + 1) % n_seg
+                fl.append((tc, i, j))
+                fl.append((bc, (rings - 1) * n_seg + j, (rings - 1) * n_seg + i))
+            return p_arr, np.asarray(fl, dtype=np.uint32)
+
+        def _append_part(parts_p, parts_f, p_new, f_new):
+            offset = sum(len(x) for x in parts_p)
+            parts_p.append(p_new)
+            parts_f.append(f_new + offset)
+
         parts_p, parts_f = [], []
-        v_off = 0
-        if kind == "Hex Bolt":
-            p1, f1 = _make_cyl_part(r_hex, head_h, 0.0, segs=6, r_inner=0.0)
-            p2, f2 = _make_cyl_part(r_shank, length_mm, -length_mm, segs=24, r_inner=0.0)
-            parts_p = [p1, p2]; parts_f = [f1, f2 + len(p1)]
+        if kind == "Hex Bolt" or kind == "Lag Bolt":
+            p1, f1 = _make_frustum(r_hex, r_hex, head_h, 0.0, n_seg=6)
+            _append_part(parts_p, parts_f, p1, f1)
+            taper = (kind == "Lag Bolt")
+            if is_complex:
+                p2, f2 = _make_threaded_shank(r_shank, length_mm, pitch_mm, 0.0, tapered_tip=taper, n_seg=segs)
+            elif taper:
+                p2, f2 = _make_frustum(r_shank * 0.25, r_shank, length_mm, -length_mm, n_seg=segs)
+            else:
+                p2, f2 = _make_frustum(r_shank, r_shank, length_mm, -length_mm, n_seg=segs)
+            _append_part(parts_p, parts_f, p2, f2)
             dims = (head_af, r_hex * 2.0, head_h + length_mm)
             vol_cm3 = (1.5 * math.sqrt(3.0) * (r_hex ** 2) * head_h + math.pi * (r_shank ** 2) * length_mm) / 1000.0
         elif kind == "Socket Cap Screw":
             r_cap = d_shank * 0.75
-            p1, f1 = _make_cyl_part(r_cap, d_shank, 0.0, segs=24, r_inner=r_shank * 0.42)
-            p2, f2 = _make_cyl_part(r_shank, length_mm, -length_mm, segs=24, r_inner=0.0)
-            parts_p = [p1, p2]; parts_f = [f1, f2 + len(p1)]
+            p1, f1 = _make_frustum(r_cap, r_cap, d_shank, 0.0, n_seg=segs, r_inner=r_shank * 0.42)
+            _append_part(parts_p, parts_f, p1, f1)
+            p2, f2 = _make_threaded_shank(r_shank, length_mm, pitch_mm, 0.0, n_seg=segs) if is_complex else _make_frustum(r_shank, r_shank, length_mm, -length_mm, n_seg=segs)
+            _append_part(parts_p, parts_f, p2, f2)
             dims = (r_cap * 2.0, r_cap * 2.0, d_shank + length_mm)
             vol_cm3 = (math.pi * (r_cap ** 2) * d_shank + math.pi * (r_shank ** 2) * length_mm) / 1000.0
+        elif kind == "Phillips Flat Head":
+            r_head = d_shank * 0.98
+            p1, f1 = _make_frustum(r_shank, r_head, head_h * 0.85, 0.0, n_seg=segs)
+            _append_part(parts_p, parts_f, p1, f1)
+            p2, f2 = _make_threaded_shank(r_shank, length_mm, pitch_mm, 0.0, tapered_tip=True, n_seg=segs) if is_complex else _make_frustum(r_shank * 0.25, r_shank, length_mm, -length_mm, n_seg=segs)
+            _append_part(parts_p, parts_f, p2, f2)
+            dims = (r_head * 2.0, r_head * 2.0, head_h * 0.85 + length_mm)
+            vol_cm3 = (math.pi * ((r_head + r_shank) * 0.5) ** 2 * head_h * 0.85 + math.pi * (r_shank ** 2) * length_mm * 0.8) / 1000.0
+        elif kind == "Truss Head Screw":
+            r_head = d_shank * 1.12
+            p1, f1 = _make_frustum(r_head, r_head * 0.72, head_h * 0.65, 0.0, n_seg=segs)
+            _append_part(parts_p, parts_f, p1, f1)
+            p2, f2 = _make_threaded_shank(r_shank, length_mm, pitch_mm, 0.0, n_seg=segs) if is_complex else _make_frustum(r_shank, r_shank, length_mm, -length_mm, n_seg=segs)
+            _append_part(parts_p, parts_f, p2, f2)
+            dims = (r_head * 2.0, r_head * 2.0, head_h * 0.65 + length_mm)
+            vol_cm3 = (math.pi * (r_head ** 2) * head_h * 0.55 + math.pi * (r_shank ** 2) * length_mm) / 1000.0
+        elif kind in ("Sheet Metal Screw", "Wood Screw"):
+            r_head = d_shank * 0.92
+            p1, f1 = _make_frustum(r_head, r_head * 0.86, head_h * 0.78, 0.0, n_seg=segs)
+            _append_part(parts_p, parts_f, p1, f1)
+            p2, f2 = _make_threaded_shank(r_shank, length_mm, pitch_mm * 1.15, 0.0, tapered_tip=True, n_seg=segs) if is_complex else _make_frustum(r_shank * 0.14, r_shank, length_mm, -length_mm, n_seg=segs)
+            _append_part(parts_p, parts_f, p2, f2)
+            dims = (r_head * 2.0, r_head * 2.0, head_h * 0.78 + length_mm)
+            vol_cm3 = (math.pi * (r_head ** 2) * head_h * 0.7 + math.pi * (r_shank ** 2) * length_mm * 0.65) / 1000.0
+        elif kind == "Carriage Bolt":
+            r_dome = d_shank * 1.08
+            sq = d_shank * 0.52
+            p1, f1 = _make_frustum(r_dome, r_dome * 0.58, head_h * 0.78, sq * 0.65, n_seg=segs)
+            _append_part(parts_p, parts_f, p1, f1)
+            p_neck, f_neck = _make_frustum(r_shank * 1.25, r_shank * 1.25, sq * 0.65, 0.0, n_seg=4)
+            _append_part(parts_p, parts_f, p_neck, f_neck)
+            p2, f2 = _make_threaded_shank(r_shank, length_mm, pitch_mm, 0.0, n_seg=segs) if is_complex else _make_frustum(r_shank, r_shank, length_mm, -length_mm, n_seg=segs)
+            _append_part(parts_p, parts_f, p2, f2)
+            dims = (r_dome * 2.0, r_dome * 2.0, head_h * 0.78 + sq * 0.65 + length_mm)
+            vol_cm3 = (math.pi * (r_dome ** 2) * head_h * 0.6 + (sq * 2.0) ** 2 * sq * 0.65 + math.pi * (r_shank ** 2) * length_mm) / 1000.0
         elif kind == "Hex Nut":
-            p1, f1 = _make_cyl_part(r_hex, nut_h, -nut_h * 0.5, segs=6, r_inner=r_shank * 0.85)
-            parts_p = [p1]; parts_f = [f1]
+            p1, f1 = _make_frustum(r_hex, r_hex, nut_h, -nut_h * 0.5, n_seg=6, r_inner=r_shank * 0.85)
+            _append_part(parts_p, parts_f, p1, f1)
             dims = (head_af, r_hex * 2.0, nut_h)
             vol_cm3 = (max(1.0, (1.5 * math.sqrt(3.0) * (r_hex ** 2) - math.pi * (r_shank * 0.85) ** 2) * nut_h)) / 1000.0
         else:  # Flat Washer
-            p1, f1 = _make_cyl_part(w_od * 0.5, w_t, -w_t * 0.5, segs=32, r_inner=r_shank * 1.05)
-            parts_p = [p1]; parts_f = [f1]
+            p1, f1 = _make_frustum(w_od * 0.5, w_od * 0.5, w_t, -w_t * 0.5, n_seg=max(segs, 24), r_inner=r_shank * 1.05)
+            _append_part(parts_p, parts_f, p1, f1)
             dims = (w_od, w_od, w_t)
             vol_cm3 = (math.pi * ((w_od * 0.5) ** 2 - (r_shank * 1.05) ** 2) * w_t) / 1000.0
 
@@ -580,8 +666,9 @@ async def execute_toolbar_action():
         _push_document_undo()
         offset_x = len(cad_document.parts) * max(dims[0] * 2.0, 45.0)
         tag = size.replace("/", "-").replace("#", "No")
+        t_tag = "3D" if is_complex else "Sim"
         new_part = cad_document.add_part(
-            name=f"{kind.replace(' ', '_')}_{tag}",
+            name=f"{kind.replace(' ', '_')}_{tag}_{t_tag}",
             dimensions_mm=dims,
             volume_cm3=vol_cm3,
             surface_area_cm2=area_cm2,
@@ -592,9 +679,11 @@ async def execute_toolbar_action():
                 "unit_system": unit_sys,
                 "size": size,
                 "length_mm": length_mm,
+                "thread_style": thread_style,
+                "quality": quality,
                 "color_hex": "#9aa4b2",
                 "metallic": 0.92,
-                "roughness": 0.24,
+                "roughness": 0.24 if quality == "Mfg" else (0.34 if quality == "Clean" else 0.48),
                 "opacity": 1.0,
             },
             position_mm=[offset_x, 0.0, 0.0],
@@ -603,7 +692,7 @@ async def execute_toolbar_action():
         new_part.mesh_indices = faces.reshape(-1)
         v, idx_buf = cad_document.get_combined_geometry()
         await stream_server.broadcast_geometry(v, idx_buf)
-        return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {size} {kind} ({unit_sys})"))
+        return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {size} {kind} ({thread_style}, {quality})"))
 
     elif command == "WIRE_CREATE":
         # Exact conductor OD (mm) + typical insulation wall for 24 AWG -> 1000 kcmil
@@ -707,6 +796,197 @@ async def execute_toolbar_action():
         v, idx_buf = cad_document.get_combined_geometry()
         await stream_server.broadcast_geometry(v, idx_buf)
         return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {kind} ({l_mm:.0f} x {w_mm:.0f} x {t_mm:.1f} mm)"))
+
+    elif command == "WIRE_ROUTE":
+        awg_od_mm = {
+            "24 AWG": 1.45, "22 AWG": 1.65, "20 AWG": 1.90, "18 AWG": 2.25,
+            "16 AWG": 2.65, "14 AWG": 3.20, "12 AWG": 3.70, "10 AWG": 4.40,
+            "8 AWG": 5.90, "6 AWG": 7.10, "4 AWG": 8.90, "2 AWG": 10.60,
+            "1/0 AWG": 13.0, "2/0 AWG": 14.3, "4/0 AWG": 17.5,
+            "250 kcmil": 19.6, "500 kcmil": 25.8, "750 kcmil": 30.8, "1000 kcmil": 35.1,
+        }
+        ins_colors = {
+            "Red (+)": "#dc2626", "Black (-)": "#1f2937", "Yellow": "#eab308",
+            "Green (GND)": "#16a34a", "Blue": "#2563eb", "Orange (HV)": "#f97316",
+        }
+        gauge = str(params.get("gauge") or "12 AWG")
+        route_style = str(params.get("route_style") or "S-Bend")
+        rx = float(params.get("run_x_mm", 220.0))
+        ry = float(params.get("run_y_mm", 120.0))
+        rz = float(params.get("run_z_mm", 60.0))
+        insulation = str(params.get("insulation") or "Red (+)")
+        quality = str(params.get("quality") or "Clean")
+        n_seg = {"Rough": 10, "Clean": 18, "Mfg": 28}.get(quality, 18)
+        n_steps = {"Rough": 16, "Clean": 30, "Mfg": 48}.get(quality, 30)
+        od = awg_od_mm.get(gauge, 3.70)
+        r = od * 0.5
+
+        t_vals = np.linspace(0.0, 1.0, n_steps)
+        if route_style == "S-Bend":
+            p0 = np.array([0.0, 0.0, 0.0])
+            p1 = np.array([rx * 0.5, 0.0, rz * 0.15])
+            p2 = np.array([rx * 0.5, ry, rz * 0.85])
+            p3 = np.array([rx, ry, rz])
+            path = np.array([((1-t)**3)*p0 + 3*((1-t)**2)*t*p1 + 3*(1-t)*(t**2)*p2 + (t**3)*p3 for t in t_vals], dtype=np.float32)
+        elif route_style == "90-Deg L-Bend":
+            p0 = np.array([0.0, 0.0, 0.0])
+            p1 = np.array([rx * 0.92, 0.0, 0.0])
+            p2 = np.array([rx, ry * 0.15, rz * 0.25])
+            p3 = np.array([rx, ry, rz])
+            path = np.array([((1-t)**3)*p0 + 3*((1-t)**2)*t*p1 + 3*(1-t)*(t**2)*p2 + (t**3)*p3 for t in t_vals], dtype=np.float32)
+        elif route_style == "U-Loop":
+            p0 = np.array([0.0, 0.0, 0.0])
+            p1 = np.array([0.0, ry * 0.9, rz * 0.7])
+            p2 = np.array([rx, ry * 0.9, rz * 0.7])
+            p3 = np.array([rx, 0.0, rz])
+            path = np.array([((1-t)**3)*p0 + 3*((1-t)**2)*t*p1 + 3*(1-t)*(t**2)*p2 + (t**3)*p3 for t in t_vals], dtype=np.float32)
+        else:
+            path = np.stack([t_vals * rx, t_vals * ry, t_vals * rz], axis=1).astype(np.float32)
+
+        ang = np.linspace(0.0, 2.0 * np.pi, n_seg, endpoint=False)
+        rings = []
+        for k in range(len(path)):
+            tang = path[min(k + 1, len(path) - 1)] - path[max(k - 1, 0)]
+            tl = float(np.linalg.norm(tang))
+            tang = tang / (tl if tl > 1e-6 else 1.0)
+            up = np.array([0.0, 0.0, 1.0], dtype=np.float32) if abs(tang[2]) < 0.9 else np.array([0.0, 1.0, 0.0], dtype=np.float32)
+            u = np.cross(tang, up); u /= max(float(np.linalg.norm(u)), 1e-6)
+            v_vec = np.cross(tang, u)
+            ring = path[k][None, :] + (r * np.cos(ang))[:, None] * u[None, :] + (r * np.sin(ang))[:, None] * v_vec[None, :]
+            rings.append(ring)
+        rings.append(path[0][None, :])
+        rings.append(path[-1][None, :])
+        pos = np.vstack(rings).astype(np.float32)
+        fl = []
+        for k in range(len(path) - 1):
+            o0, o1 = k * n_seg, (k + 1) * n_seg
+            for i in range(n_seg):
+                j = (i + 1) % n_seg
+                fl.append((o0 + i, o0 + j, o1 + j))
+                fl.append((o0 + i, o1 + j, o1 + i))
+        c0 = len(path) * n_seg
+        c1 = c0 + 1
+        for i in range(n_seg):
+            j = (i + 1) % n_seg
+            fl.append((c0, j, i))
+            fl.append((c1, (len(path) - 1) * n_seg + i, (len(path) - 1) * n_seg + j))
+        faces = np.asarray(fl, dtype=np.uint32)
+        fn = np.cross(pos[faces[:, 1]] - pos[faces[:, 0]], pos[faces[:, 2]] - pos[faces[:, 0]])
+        vn = np.zeros_like(pos, dtype=np.float32)
+        np.add.at(vn, faces[:, 0], fn); np.add.at(vn, faces[:, 1], fn); np.add.at(vn, faces[:, 2], fn)
+        ln = np.linalg.norm(vn, axis=1, keepdims=True)
+        vn = np.divide(vn, np.where(ln > 1e-8, ln, 1.0)).astype(np.float32)
+        uv = np.zeros((len(pos), 2), dtype=np.float32)
+        interleaved = np.hstack([pos, vn, uv]).astype(np.float32)
+        seg_lens = np.linalg.norm(np.diff(path, axis=0), axis=1)
+        total_len = float(seg_lens.sum())
+        area_cm2 = float(0.5 * np.linalg.norm(fn, axis=1).sum()) / 100.0
+        vol_cm3 = (math.pi * (r ** 2) * total_len) / 1000.0
+        ext = np.ptp(pos, axis=0)
+
+        _push_document_undo()
+        new_part = cad_document.add_part(
+            name=f"Route_{gauge.replace(' ', '_').replace('/', '-')}_{route_style.replace(' ', '_')}",
+            dimensions_mm=(float(ext[0]), float(ext[1]), float(ext[2])),
+            volume_cm3=vol_cm3,
+            surface_area_cm2=area_cm2,
+            mesh_type="imported_mesh",
+            params={
+                "is_wire": True,
+                "is_routed": True,
+                "gauge": gauge,
+                "route_style": route_style,
+                "insulation": insulation,
+                "path_length_mm": round(total_len, 1),
+                "color_hex": ins_colors.get(insulation, "#dc2626"),
+                "metallic": 0.08,
+                "roughness": 0.42,
+                "opacity": 1.0,
+            },
+            position_mm=[0.0, len(cad_document.parts) * 25.0, 0.0],
+        )
+        new_part.mesh_vertices = interleaved
+        new_part.mesh_indices = faces.reshape(-1)
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(part_id=new_part.part_id, message=f"Routed {gauge} {route_style} wire (length={total_len:.1f} mm)"))
+
+    elif command == "HARNESS_BUNDLE":
+        sleeve_colors = {
+            "Split Loom (Black)": "#18181b",
+            "Braided PET (Dark Gray)": "#374151",
+            "HV Loom (Orange)": "#ea580c",
+            "Heat Shrink (Black)": "#0f172a",
+        }
+        od = max(4.0, float(params.get("bundle_dia_mm", 19.0)))
+        length_mm = max(20.0, float(params.get("length_mm", 360.0)))
+        sleeve = str(params.get("sleeve") or "Split Loom (Black)")
+        clamps = max(0, min(12, int(params.get("clamps", 3))))
+        r = od * 0.5
+        segs = 20
+        rings_n = 24 if "Split Loom" in sleeve else 8
+        ang = np.linspace(0.0, 2.0 * np.pi, segs, endpoint=False)
+        xs = np.linspace(-length_mm * 0.5, length_mm * 0.5, rings_n)
+        verts = []
+        for k, xv in enumerate(xs):
+            rk = r * (1.0 if ("Split Loom" not in sleeve or k % 2 == 0) else 0.90)
+            if clamps > 0:
+                for c in range(clamps):
+                    cx = -length_mm * 0.4 + (c / max(1, clamps - 1)) * length_mm * 0.8 if clamps > 1 else 0.0
+                    if abs(xv - cx) < length_mm * 0.035:
+                        rk = r * 1.18
+            verts.append(np.stack([np.full(segs, xv), rk * np.cos(ang), rk * np.sin(ang)], axis=1))
+        verts.append(np.array([[xs[0], 0.0, 0.0]], dtype=np.float32))
+        verts.append(np.array([[xs[-1], 0.0, 0.0]], dtype=np.float32))
+        pos = np.vstack(verts).astype(np.float32)
+        fl = []
+        for k in range(rings_n - 1):
+            o0, o1 = k * segs, (k + 1) * segs
+            for i in range(segs):
+                j = (i + 1) % segs
+                fl.append((o0 + i, o0 + j, o1 + j))
+                fl.append((o0 + i, o1 + j, o1 + i))
+        c0 = rings_n * segs
+        c1 = c0 + 1
+        for i in range(segs):
+            j = (i + 1) % segs
+            fl.append((c0, j, i))
+            fl.append((c1, (rings_n - 1) * segs + i, (rings_n - 1) * segs + j))
+        faces = np.asarray(fl, dtype=np.uint32)
+        fn = np.cross(pos[faces[:, 1]] - pos[faces[:, 0]], pos[faces[:, 2]] - pos[faces[:, 0]])
+        vn = np.zeros_like(pos, dtype=np.float32)
+        np.add.at(vn, faces[:, 0], fn); np.add.at(vn, faces[:, 1], fn); np.add.at(vn, faces[:, 2], fn)
+        ln = np.linalg.norm(vn, axis=1, keepdims=True)
+        vn = np.divide(vn, np.where(ln > 1e-8, ln, 1.0)).astype(np.float32)
+        uv = np.zeros((len(pos), 2), dtype=np.float32)
+        interleaved = np.hstack([pos, vn, uv]).astype(np.float32)
+        area_cm2 = float(0.5 * np.linalg.norm(fn, axis=1).sum()) / 100.0
+        vol_cm3 = (math.pi * (r ** 2) * length_mm) / 1000.0
+
+        _push_document_undo()
+        new_part = cad_document.add_part(
+            name=f"Harness_{int(od)}mm",
+            dimensions_mm=(length_mm, od * 1.18, od * 1.18),
+            volume_cm3=vol_cm3,
+            surface_area_cm2=area_cm2,
+            mesh_type="imported_mesh",
+            params={
+                "is_wire": True,
+                "is_harness": True,
+                "sleeve": sleeve,
+                "clamps": clamps,
+                "color_hex": sleeve_colors.get(sleeve, "#18181b"),
+                "metallic": 0.06,
+                "roughness": 0.62,
+                "opacity": 1.0,
+            },
+            position_mm=[0.0, len(cad_document.parts) * max(od * 2.2, 35.0), 0.0],
+        )
+        new_part.mesh_vertices = interleaved
+        new_part.mesh_indices = faces.reshape(-1)
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {od:.0f} mm {sleeve} harness ({clamps} clamps)"))
 
     elif command == "PCB_CREATE":
         mask_colors = {

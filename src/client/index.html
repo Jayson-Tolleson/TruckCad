@@ -291,6 +291,119 @@
       width: 54px; padding: 3px 4px; border-radius: 4px; font-size: 10px;
       border: 1px solid rgba(148, 163, 184, 0.4); background: #0f172a; color: #e2e8f0;
     }
+
+    /* gp3d-glass-v113: Slide-out locking glass panels (Top Bar, Left DAG, Right Action Pane) */
+    :root {
+      --gp3d-glass-rgb: 12, 18, 28;
+      --gp3d-glass-alpha: 0.72;
+      --gp3d-glass-blur: 18px;
+      --gp3d-glass-border-alpha: 0.28;
+      --gp3d-glass-accent: #38bdf8;
+    }
+    #top-ribbon,
+    #left-drawer,
+    #right-drawer,
+    #telemetry-panel,
+    #preferences-modal {
+      background: linear-gradient(155deg, rgba(var(--gp3d-glass-rgb), calc(var(--gp3d-glass-alpha) + 0.08)), rgba(var(--gp3d-glass-rgb), var(--gp3d-glass-alpha))) !important;
+      backdrop-filter: blur(var(--gp3d-glass-blur)) saturate(145%) !important;
+      -webkit-backdrop-filter: blur(var(--gp3d-glass-blur)) saturate(145%) !important;
+      border-color: rgba(255, 255, 255, var(--gp3d-glass-border-alpha)) !important;
+      box-shadow: 0 12px 38px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+    }
+    #top-ribbon {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease !important;
+    }
+    #left-drawer, #right-drawer {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease !important;
+    }
+    /* Unlocked slide-out states */
+    #top-ribbon.gp3d-unlocked:not(:hover):not(.gp3d-peek) {
+      transform: translateY(calc(-100% + 10px)) !important;
+    }
+    #left-drawer.gp3d-unlocked:not(:hover):not(.gp3d-peek) {
+      transform: translateX(calc(-100% - 8px)) !important;
+    }
+    #right-drawer.gp3d-unlocked:not(:hover):not(.gp3d-peek) {
+      transform: translateX(calc(100% + 8px)) !important;
+    }
+    /* Top-bar slide-out tab + lock button */
+    .gp3d-lock-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 99px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-main);
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .gp3d-lock-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: var(--gp3d-glass-accent);
+    }
+    .gp3d-lock-btn.is-locked {
+      border-color: var(--gp3d-glass-accent);
+      color: var(--gp3d-glass-accent);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.28);
+    }
+    .gp3d-panel-header-flex {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 6px !important;
+    }
+    .gp3d-edge-tab {
+      position: fixed;
+      z-index: 42;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 4px 10px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-main);
+      background: rgba(var(--gp3d-glass-rgb), 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      cursor: pointer;
+      transition: all 0.18s ease;
+      user-select: none;
+    }
+    .gp3d-edge-tab:hover {
+      border-color: var(--gp3d-glass-accent);
+      color: var(--gp3d-glass-accent);
+    }
+    #gp3d-tab-top {
+      top: 0; left: 50%; transform: translateX(-50%);
+      border-top: none; border-radius: 0 0 10px 10px;
+    }
+    #gp3d-tab-left {
+      left: 0; top: 50%; transform: translateY(-50%);
+      writing-mode: vertical-rl; text-orientation: mixed;
+      border-left: none; border-radius: 0 10px 10px 0; padding: 12px 4px;
+    }
+    #gp3d-tab-right {
+      right: 0; top: 50%; transform: translateY(-50%);
+      writing-mode: vertical-rl; text-orientation: mixed;
+      border-right: none; border-radius: 10px 0 0 10px; padding: 12px 4px;
+    }
+    .gp3d-glass-swatch {
+      width: 20px; height: 20px; border-radius: 50%;
+      border: 1.5px solid rgba(255, 255, 255, 0.45);
+      cursor: pointer; transition: transform 0.14s ease;
+    }
+    .gp3d-glass-swatch:hover { transform: scale(1.16); border-color: #fff; }
   </style>
   <script src="https://unpkg.com/lucide@0.344.0/dist/umd/lucide.js"></script>
 </head>
@@ -426,6 +539,29 @@
         <button type="button" class="pref-pastel-swatch" data-color="#fce7f3" title="Pastel Rose" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#fce7f3;cursor:pointer;"></button>
         <button type="button" class="pref-pastel-swatch" data-color="#e2e8f0" title="Pastel Slate" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#e2e8f0;cursor:pointer;"></button>
         <input type="color" id="pref-bg-picker" value="#dbeafe" title="Custom background color" style="width:26px;height:22px;padding:0;border:1px solid var(--border-panel);border-radius:4px;background:transparent;cursor:pointer;margin-left:auto;">
+      </div>
+    </div>
+    <div class="form-row" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-panel); flex-direction: column; align-items: stretch; gap: 8px;">
+      <label style="font-weight: 600;">Glass Panels (Top Bar, Left &amp; Right)</label>
+      <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+        <span style="font-size: 10px; color: var(--text-muted);">Tint:</span>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="12,18,28" data-accent="#38bdf8" title="Midnight Slate" style="background:#0c121c;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="10,28,48" data-accent="#38bdf8" title="Arctic Cobalt" style="background:#0a1c30;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="10,36,30" data-accent="#34d399" title="Emerald Glass" style="background:#0a241e;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="32,16,46" data-accent="#c084fc" title="Amethyst Frost" style="background:#20102e;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="42,20,18" data-accent="#fb923c" title="Copper Smoke" style="background:#2a1412;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="226,232,240" data-accent="#0284c7" title="Clear Frosted Light" style="background:#e2e8f0;"></button>
+        <input type="color" id="pref-glass-picker" value="#0c121c" title="Custom glass color" style="width:26px;height:22px;padding:0;border:1px solid var(--border-panel);border-radius:4px;background:transparent;cursor:pointer;margin-left:auto;">
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 10.5px;">
+        <span style="min-width: 52px; color: var(--text-muted);">Opacity</span>
+        <input type="range" id="pref-glass-alpha" min="0.25" max="0.96" step="0.02" value="0.72" style="flex:1;">
+        <span id="pref-glass-alpha-val" style="min-width: 32px; text-align:right;">72%</span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 10.5px;">
+        <span style="min-width: 52px; color: var(--text-muted);">Frost Blur</span>
+        <input type="range" id="pref-glass-blur" min="0" max="32" step="1" value="18" style="flex:1;">
+        <span id="pref-glass-blur-val" style="min-width: 32px; text-align:right;">18px</span>
       </div>
     </div>
     <div class="action-button-row" style="margin-top: 12px;">
@@ -2709,5 +2845,139 @@
       <span class="j-status" data-role="joint-status"></span>
     </div>
   </div>
+  <!-- Slide-out edge tabs for unlocked glass panels -->
+  <button type="button" id="gp3d-tab-top" class="gp3d-edge-tab" title="Top Bar Lock / Slide">Top Bar ▾</button>
+  <button type="button" id="gp3d-tab-left" class="gp3d-edge-tab" title="Feature History & DAG Lock / Slide">DAG</button>
+  <button type="button" id="gp3d-tab-right" class="gp3d-edge-tab" title="Contextual Action Pane Lock / Slide">Actions</button>
+  <script>
+    (function () {
+      const STORAGE_KEY = 'gp3d_glass_prefs_v1';
+      const LOCK_KEY = 'gp3d_panel_locks_v1';
+      const root = document.documentElement;
+      const topEl = document.getElementById('top-ribbon');
+      const leftEl = document.getElementById('left-drawer');
+      const rightEl = document.getElementById('right-drawer');
+      const tabTop = document.getElementById('gp3d-tab-top');
+      const tabLeft = document.getElementById('gp3d-tab-left');
+      const tabRight = document.getElementById('gp3d-tab-right');
+
+      const loadJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') || d; } catch { return d; } };
+      const saveJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+      const hexToRgbStr = (hex) => {
+        const clean = String(hex || '#0c121c').replace('#', '');
+        const n = parseInt(clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean, 16);
+        return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+      };
+
+      const prefs = loadJson(STORAGE_KEY, { rgb: '12,18,28', alpha: 0.72, blur: 18, accent: '#38bdf8' });
+      const applyGlass = () => {
+        root.style.setProperty('--gp3d-glass-rgb', prefs.rgb);
+        root.style.setProperty('--gp3d-glass-alpha', String(prefs.alpha));
+        root.style.setProperty('--gp3d-glass-blur', `${prefs.blur}px`);
+        if (prefs.accent) root.style.setProperty('--gp3d-glass-accent', prefs.accent);
+        const aSlider = document.getElementById('pref-glass-alpha');
+        const aVal = document.getElementById('pref-glass-alpha-val');
+        const bSlider = document.getElementById('pref-glass-blur');
+        const bVal = document.getElementById('pref-glass-blur-val');
+        if (aSlider) aSlider.value = String(prefs.alpha);
+        if (aVal) aVal.textContent = `${Math.round(prefs.alpha * 100)}%`;
+        if (bSlider) bSlider.value = String(prefs.blur);
+        if (bVal) bVal.textContent = `${prefs.blur}px`;
+      };
+      applyGlass();
+
+      // Wire preferences swatches & sliders
+      document.querySelectorAll('.gp3d-glass-swatch').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          prefs.rgb = btn.dataset.rgb || '12,18,28';
+          prefs.accent = btn.dataset.accent || '#38bdf8';
+          applyGlass();
+          saveJson(STORAGE_KEY, prefs);
+        });
+      });
+      const picker = document.getElementById('pref-glass-picker');
+      if (picker) picker.addEventListener('input', () => {
+        prefs.rgb = hexToRgbStr(picker.value);
+        applyGlass();
+        saveJson(STORAGE_KEY, prefs);
+      });
+      const aSlider = document.getElementById('pref-glass-alpha');
+      if (aSlider) aSlider.addEventListener('input', () => {
+        prefs.alpha = Number(aSlider.value);
+        applyGlass();
+        saveJson(STORAGE_KEY, prefs);
+      });
+      const bSlider = document.getElementById('pref-glass-blur');
+      if (bSlider) bSlider.addEventListener('input', () => {
+        prefs.blur = Number(bSlider.value);
+        applyGlass();
+        saveJson(STORAGE_KEY, prefs);
+      });
+
+      // Inject lock/pin buttons onto Left DAG, Right Action Pane, and Top Bar
+      const locks = loadJson(LOCK_KEY, { top: true, left: true, right: true });
+      const lockSyncMap = {};
+      const makeLockBtn = (key, label) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'gp3d-lock-btn';
+        const sync = () => {
+          const isLocked = !!locks[key];
+          b.classList.toggle('is-locked', isLocked);
+          b.textContent = isLocked ? `🔒 ${label}` : `🔓 Slide`;
+          const el = key === 'top' ? topEl : (key === 'left' ? leftEl : rightEl);
+          const tab = key === 'top' ? tabTop : (key === 'left' ? tabLeft : tabRight);
+          if (el) el.classList.toggle('gp3d-unlocked', !isLocked);
+          if (tab) tab.style.display = isLocked ? 'none' : 'inline-flex';
+        };
+        lockSyncMap[key] = sync;
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          locks[key] = !locks[key];
+          saveJson(LOCK_KEY, locks);
+          sync();
+        });
+        sync();
+        return b;
+      };
+
+      const leftTitle = leftEl && leftEl.querySelector('.drawer-title');
+      if (leftTitle) {
+        leftTitle.classList.add('gp3d-panel-header-flex');
+        leftTitle.appendChild(makeLockBtn('left', 'Locked'));
+      }
+      const rightTitle = rightEl && rightEl.querySelector('.drawer-title');
+      if (rightTitle) {
+        rightTitle.classList.add('gp3d-panel-header-flex');
+        rightTitle.appendChild(makeLockBtn('right', 'Locked'));
+      }
+      if (topEl) {
+        const topBarLock = makeLockBtn('top', 'Bar Locked');
+        topBarLock.style.position = 'fixed';
+        topBarLock.style.top = '6px';
+        topBarLock.style.right = '10px';
+        topBarLock.style.zIndex = '43';
+        document.body.appendChild(topBarLock);
+      }
+
+      // Hover/click on edge tabs peeks unlocked panels cleanly
+      const wirePeek = (tab, el, key) => {
+        if (!tab || !el) return;
+        tab.addEventListener('mouseenter', () => el.classList.add('gp3d-peek'));
+        tab.addEventListener('click', () => {
+          locks[key] = true;
+          saveJson(LOCK_KEY, locks);
+          el.classList.remove('gp3d-unlocked', 'gp3d-peek');
+          tab.style.display = 'none';
+          if (typeof lockSyncMap[key] === 'function') lockSyncMap[key]();
+        });
+        el.addEventListener('mouseleave', () => el.classList.remove('gp3d-peek'));
+      };
+      wirePeek(tabTop, topEl, 'top');
+      wirePeek(tabLeft, leftEl, 'left');
+      wirePeek(tabRight, rightEl, 'right');
+    })();
+  </script>
 </body>
 </html>
