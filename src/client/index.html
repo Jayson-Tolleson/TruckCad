@@ -1462,6 +1462,42 @@
             if (part) propertiesUI.setPart(part);
           }
         }
+        else if (cmd === 'ASSEMBLY_OVERLAY_TOGGLE') {
+          if (assemblyOverlay) {
+            const nextState = !assemblyOverlay.overlayActive;
+            assemblyOverlay.setOverlayActive(nextState);
+            actionPane.showMessage(nextState ? 'Assembly & Joint Mode enabled. Pick two parts or use Animation controls.' : 'Assembly Mode closed.', false);
+          }
+          return;
+        }
+        else if (cmd === 'ANIMATION_PLAY') {
+          window._gp3dAnim.playing = true;
+          window._gp3dAnim.lastTs = performance.now();
+          actionPane.showMessage('Animation playing (driving committed joints).', false);
+          return;
+        }
+        else if (cmd === 'ANIMATION_PAUSE') {
+          window._gp3dAnim.playing = false;
+          actionPane.showMessage(`Animation paused at ${window._gp3dAnim.time.toFixed(1)}s.`, false);
+          return;
+        }
+        else if (cmd === 'ANIMATION_STOP') {
+          window._gp3dAnim.playing = false;
+          window._gp3dAnim.time = 0.0;
+          window._gp3dAnim.applyFrame(0.0);
+          actionPane.showMessage('Animation stopped and reset.', false);
+          return;
+        }
+        else if (cmd === 'ANIMATION_REWIND') {
+          window._gp3dAnim.time = 0.0;
+          window._gp3dAnim.applyFrame(0.0);
+          actionPane.showMessage('Animation rewound to 0.0s.', false);
+          return;
+        }
+        else if (cmd === 'ANIMATION_EXPORT_VIDEO') {
+          window._gp3dAnim.exportVideo();
+          return;
+        }
         else if (cmd === 'SCRIPT_RUNNER') {
           const srModal = document.getElementById('gp3d-script-modal');
           if (srModal) srModal.style.display = 'flex';
@@ -2383,7 +2419,91 @@
       if (draftState.active && draftState.plane) _renderOverlay();
       gl.depthMask(true);
       gl.disable(gl.BLEND);
-      requestAnimationFrame(render);
+      window._gp3dAnim = {
+      playing: false,
+      time: 0.0,
+      lastTs: 0,
+      recording: false,
+      baseRotations: new Map(),
+      basePositions: new Map(),
+      applyFrame(tSec) {
+        const doc = currentDocument;
+        if (!doc || !doc.parts || !renderParts) return;
+        const joints = Array.isArray(doc.joints) ? doc.joints : Object.values(doc.joints || {});
+        if (!joints.length) {
+          // If no joints committed yet, gently spin active part so user sees live preview
+          const activeId = activePartId;
+          const rp = activeId ? renderParts.get(activeId) : null;
+          const dp = activeId ? doc.parts[activeId] : null;
+          if (rp && dp) {
+            if (!this.baseRotations.has(activeId)) {
+              this.baseRotations.set(activeId, [...(dp.rotation_deg || [0, 0, 0])]);
+            }
+            const b = this.baseRotations.get(activeId);
+            rp.rotation_deg = [b[0], b[1], b[2] + tSec * 45.0];
+          }
+          return;
+        }
+        joints.forEach((j, idx) => {
+          const targetId = j.part_b_id || j.part_b;
+          const dp = doc.parts[targetId];
+          const rp = renderParts.get(targetId);
+          if (!dp || !rp) return;
+          if (!this.baseRotations.has(targetId)) {
+            this.baseRotations.set(targetId, [...(dp.rotation_deg || [0, 0, 0])]);
+          }
+          if (!this.basePositions.has(targetId)) {
+            this.basePositions.set(targetId, [...(dp.position_mm || [0, 0, 0])]);
+          }
+          const br = this.baseRotations.get(targetId);
+          const bp = this.basePositions.get(targetId);
+          const jtype = String(j.joint_type || 'rigid').toLowerCase();
+          const dir = (idx % 2 === 0) ? 1 : -1;
+          if (jtype === 'revolute' || jtype === 'cylindrical' || jtype === 'ball') {
+            const deg = (tSec * 60.0) * dir;
+            rp.rotation_deg = [br[0], br[1], br[2] + deg];
+          } else if (jtype === 'slider' || jtype === 'pin_slot') {
+            const off = Math.sin(tSec * 2.0) * 40.0;
+            rp.position_mm = [bp[0] + off, bp[1], bp[2]];
+          }
+        });
+      },
+      exportVideo() {
+        if (this.recording) return;
+        if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+          actionPane.showMessage('Video export requires a browser supporting canvas.captureStream() and MediaRecorder.', true);
+          return;
+        }
+        const mimeCandidates = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+        const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+        const stream = canvas.captureStream(30);
+        const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        const chunks = [];
+        this.recording = true;
+        const wasPlaying = this.playing;
+        this.playing = true;
+        this.lastTs = performance.now();
+        actionPane.showMessage('Recording 5-second animation video from viewport...', false);
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+        rec.onstop = () => {
+          this.recording = false;
+          this.playing = wasPlaying;
+          const ext = (mimeType && mimeType.includes('mp4')) ? 'mp4' : 'webm';
+          const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `TruckCAD_animation_${Date.now()}.${ext}`;
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 1000);
+          actionPane.showMessage(`Exported animation video (.${ext}).`, false);
+        };
+        rec.start();
+        setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 5000);
+      }
+    };
+    requestAnimationFrame(render);
       frames++;
       if (time - lastTime >= 1000) {
         fpsStat.textContent = frames;
@@ -2554,6 +2674,13 @@
         trackballGizmo.render(viewMatrix);
       }
 
+      if (window._gp3dAnim && window._gp3dAnim.playing) {
+        const nowTs = performance.now();
+        const dt = Math.min(0.1, Math.max(0, (nowTs - (window._gp3dAnim.lastTs || nowTs)) / 1000.0));
+        window._gp3dAnim.lastTs = nowTs;
+        window._gp3dAnim.time += dt;
+        window._gp3dAnim.applyFrame(window._gp3dAnim.time);
+      }
       const frameDur = performance.now() - frameStart;
       if (telemFrameTime) telemFrameTime.textContent = `${frameDur.toFixed(1)} ms`;
     }

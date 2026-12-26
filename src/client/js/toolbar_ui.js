@@ -77,7 +77,15 @@ export class ToolbarUI {
           gDiv.className = 'tool-group';
           const label = document.createElement('span');
           label.className = 'group-label';
-          label.textContent = cat;
+          const catIcons = {
+            'Fasteners': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><circle cx="12" cy="12" r="4"/></svg>',
+            'Wiring & Electrical': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+            'PCB': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>',
+            'Gears': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cbd5e1" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
+            'Animation': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><polygon points="5 3 19 12 5 21 5 3"/></svg>',
+            'Assembly': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7dd3fc" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>'
+          };
+          label.innerHTML = `${catIcons[cat] || ''}${cat}`;
           gDiv.appendChild(label);
           rowDiv.appendChild(gDiv);
           groupsByCat.set(cat, gDiv);
@@ -100,7 +108,7 @@ export class ToolbarUI {
         btn.addEventListener('click', () => {
           const cmd = tool.command || tool.id;
           const isInteractiveTool = tool.category === 'Primitives' || tool.category === 'Features' || (tool.schema && tool.schema.length > 0);
-          const skipForm = (cmd.startsWith('FILE_') && cmd !== 'FILE_EXPORT') || (cmd.startsWith('VIEW_') && cmd !== 'VIEW_APPEARANCE') || cmd.startsWith('SELECTION_FILTER_') || cmd.startsWith('SKETCH_') || cmd === 'SYSTEM_HELP' || cmd === 'SCRIPT_RUNNER';
+          const skipForm = (cmd.startsWith('FILE_') && cmd !== 'FILE_EXPORT') || (cmd.startsWith('VIEW_') && cmd !== 'VIEW_APPEARANCE') || cmd.startsWith('SELECTION_FILTER_') || cmd.startsWith('SKETCH_') || cmd === 'SYSTEM_HELP' || cmd === 'SCRIPT_RUNNER' || cmd === 'ASSEMBLY_OVERLAY_TOGGLE' || cmd.startsWith('ANIMATION_');
           if (isInteractiveTool && !skipForm) {
             this.onActionExecuted(tool, null);
           } else {
@@ -191,7 +199,7 @@ export class ToolbarUI {
         cmd.startsWith('EXPORT_') || cmd === 'FILE_EXPORT' ||
         cmd.startsWith('SHADING_') ||
         cmd.startsWith('SELECTION_FILTER_') || cmd === 'SNAP_TOGGLE' ||
-        cmd.startsWith('VIEW_') || cmd.startsWith('SKETCH_') || cmd === 'SYSTEM_PREFERENCES' || cmd === 'SYSTEM_HELP' || cmd === 'COLLAB_SHARE' || cmd === 'SCRIPT_RUNNER' || cmd === 'MESH_SPLIT') {
+        cmd.startsWith('VIEW_') || cmd.startsWith('SKETCH_') || cmd === 'SYSTEM_PREFERENCES' || cmd === 'SYSTEM_HELP' || cmd === 'COLLAB_SHARE' || cmd === 'SCRIPT_RUNNER' || cmd === 'MESH_SPLIT' || cmd === 'ASSEMBLY_OVERLAY_TOGGLE' || cmd.startsWith('ANIMATION_')) {
       this.onActionExecuted(tool, overrideParams);
       return;
     }

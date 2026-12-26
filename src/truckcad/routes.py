@@ -960,9 +960,11 @@ def _build_cadquery_script(
         # Filter out sweeping partial-arc fillets that create huge phantom cylinders/spheres
         if is_full is not None and float(is_full) == 0.0 and rad > max_ext * 0.65:
             continue
-        if kind == "sphere" and rad > max_ext * 0.55:
+        # Filter out sweeping organic body-panel approximations & large sphere clusters
+        min_ext = max(min(float(extents[0]), float(extents[1]), float(extents[2])), 1.0)
+        if kind == "sphere" and (rad > min_ext * 0.35 or rad > max_ext * 0.25):
             continue
-        if kind == "cylinder" and rad > max_ext * 0.85:
+        if kind == "cylinder" and (rad > max_ext * 0.45 or (is_full is not None and float(is_full) == 0.0 and rad > min_ext * 0.35)):
             continue
         entry = {"kind": kind}
         for key in ("radius", "height", "ref_radius", "half_angle_deg", "is_full", "arc_span_rad"):

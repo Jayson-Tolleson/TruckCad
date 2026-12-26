@@ -1308,6 +1308,151 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
             {"key": "roughness", "label": "Roughness", "type": "range", "default": 0.3, "min": 0.0, "max": 1.0, "step": 0.05}
         ]
     },
+    # 6. Assembly & Animation Toolbars
+    {
+        "id": "btn-assy-mode",
+        "label": "Assembly Mode",
+        "category": "Assembly",
+        "tooltip": "Toggle Assembly Overlay Mode (arms Joints, Animation, Move/Rotate & View)",
+        "icon": "link-2",
+        "hotkey": None,
+        "command": "ASSEMBLY_OVERLAY_TOGGLE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": []
+    },
+    {
+        "id": "btn-anim-play",
+        "label": "Play",
+        "category": "Animation",
+        "tooltip": "Play active joint animation (revolute axles / sliders)",
+        "icon": "play",
+        "hotkey": None,
+        "command": "ANIMATION_PLAY",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": []
+    },
+    {
+        "id": "btn-anim-pause",
+        "label": "Pause",
+        "category": "Animation",
+        "tooltip": "Pause joint animation",
+        "icon": "pause",
+        "hotkey": None,
+        "command": "ANIMATION_PAUSE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": []
+    },
+    {
+        "id": "btn-anim-stop",
+        "label": "Stop",
+        "category": "Animation",
+        "tooltip": "Stop animation and reset joints",
+        "icon": "square",
+        "hotkey": None,
+        "command": "ANIMATION_STOP",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": []
+    },
+    {
+        "id": "btn-anim-rewind",
+        "label": "Rewind",
+        "category": "Animation",
+        "tooltip": "Rewind animation timeline to 0.0 s",
+        "icon": "skip-back",
+        "hotkey": None,
+        "command": "ANIMATION_REWIND",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": []
+    },
+    {
+        "id": "btn-anim-export-mp4",
+        "label": "Export Video",
+        "category": "Animation",
+        "tooltip": "Record viewport animation to MP4/WebM video file",
+        "icon": "video",
+        "hotkey": None,
+        "command": "ANIMATION_EXPORT_VIDEO",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": []
+    },
+    # 7. Fasteners Toolbar (Metric & Imperial Standard Sizes)
+    {
+        "id": "btn-fast-hexbolt",
+        "label": "Hex Bolt",
+        "category": "Fasteners",
+        "tooltip": "Standard Metric (ISO) & Imperial (ANSI/SAE) Hex Head Bolt",
+        "icon": "hexagon",
+        "hotkey": None,
+        "command": "FASTENER_CREATE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "kind", "label": "Fastener Type", "type": "select", "options": ["Hex Bolt", "Socket Cap Screw", "Hex Nut", "Flat Washer"], "default": "Hex Bolt"},
+            {"key": "unit_system", "label": "Standard", "type": "select", "options": ["Metric (ISO)", "Imperial (ANSI/SAE)"], "default": "Metric (ISO)"},
+            {"key": "size", "label": "Size", "type": "select", "options": ["M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14", "M16", "M20", "M24", "#6-32", "#8-32", "#10-24", "1/4-20", "5/16-18", "3/8-16", "1/2-13", "5/8-11", "3/4-10", "1-8"], "default": "M10"},
+            {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 40.0, "step": 5.0}
+        ]
+    },
+    # 8. Wiring & Electrical Toolbar (24 AWG -> 1000 kcmil)
+    {
+        "id": "btn-wire-draw",
+        "label": "Wire",
+        "category": "Wiring & Electrical",
+        "tooltip": "Create cylindrical wire/cable run by gauge (24 AWG to 1000 kcmil)",
+        "icon": "zap",
+        "hotkey": None,
+        "command": "WIRE_CREATE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "gauge", "label": "Wire Gauge", "type": "select", "options": ["24 AWG", "22 AWG", "20 AWG", "18 AWG", "16 AWG", "14 AWG", "12 AWG", "10 AWG", "8 AWG", "6 AWG", "4 AWG", "2 AWG", "1/0 AWG", "2/0 AWG", "4/0 AWG", "250 kcmil", "500 kcmil", "750 kcmil", "1000 kcmil"], "default": "12 AWG"},
+            {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 300.0, "step": 10.0},
+            {"key": "insulation", "label": "Insulation Color", "type": "select", "options": ["Red (+)", "Black (-)", "Yellow", "Green (GND)", "Blue", "Orange (HV)"], "default": "Red (+)"},
+            {"key": "voltage_rating", "label": "Spec / Rating", "type": "select", "options": ["12V Auto (TXL)", "60V DC", "300V UL", "600V THHN", "1000V EV HV"], "default": "600V THHN"}
+        ]
+    },
+    {
+        "id": "btn-elec-component",
+        "label": "Component",
+        "category": "Wiring & Electrical",
+        "tooltip": "Add Terminal Lug, Copper Busbar, or Fuse/Relay Block",
+        "icon": "plug",
+        "hotkey": None,
+        "command": "ELEC_COMPONENT_CREATE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "kind", "label": "Component", "type": "select", "options": ["Terminal Lug", "Copper Busbar", "Fuse/Relay Block"], "default": "Copper Busbar"},
+            {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 120.0, "step": 5.0},
+            {"key": "width_mm", "label": "Width (mm)", "type": "number", "default": 25.0, "step": 2.0},
+            {"key": "thickness_mm", "label": "Thickness (mm)", "type": "number", "default": 6.0, "step": 1.0}
+        ]
+    },
+    # 9. PCB Toolbar
+    {
+        "id": "btn-pcb-board",
+        "label": "PCB Board",
+        "category": "PCB",
+        "tooltip": "Create FR-4 PCB substrate or SMD/DIP electronic component",
+        "icon": "cpu",
+        "hotkey": None,
+        "command": "PCB_CREATE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "kind", "label": "PCB Element", "type": "select", "options": ["FR-4 Board", "QFP/SMD IC", "DIP Header", "Electrolytic Cap"], "default": "FR-4 Board"},
+            {"key": "width_mm", "label": "Width (mm)", "type": "number", "default": 100.0, "step": 5.0},
+            {"key": "height_mm", "label": "Depth (mm)", "type": "number", "default": 80.0, "step": 5.0},
+            {"key": "thickness_mm", "label": "Thickness (mm)", "type": "number", "default": 1.6, "step": 0.2},
+            {"key": "soldermask", "label": "Solder Mask", "type": "select", "options": ["Green", "Matte Black", "Blue", "Red", "White"], "default": "Green"}
+        ]
+    },
 ]
 
 ICON_LIBRARY: str = "lucide"

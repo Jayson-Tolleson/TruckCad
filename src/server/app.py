@@ -484,6 +484,281 @@ async def execute_toolbar_action():
         await stream_server.broadcast_geometry(v, idx_buf)
         return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {gear_type} gear: M={mod:g}, Z={teeth}, OD={outer_r*2:.1f} mm"))
 
+    elif command == "FASTENER_CREATE":
+        # Accurate ISO Metric (M3-M24) & ANSI/SAE Imperial (#6-1") nominal dimensions (mm)
+        # Tuple: (shank_dia_mm, head_across_flats_mm, head_height_mm, nut_height_mm, washer_od_mm, washer_t_mm)
+        fastener_table = {
+            "M3": (3.0, 5.5, 2.0, 2.4, 7.0, 0.5),
+            "M4": (4.0, 7.0, 2.8, 3.2, 9.0, 0.8),
+            "M5": (5.0, 8.0, 3.5, 4.0, 10.0, 1.0),
+            "M6": (6.0, 10.0, 4.0, 5.0, 12.0, 1.6),
+            "M8": (8.0, 13.0, 5.3, 6.5, 16.0, 1.6),
+            "M10": (10.0, 16.0, 6.4, 8.0, 20.0, 2.0),
+            "M12": (12.0, 18.0, 7.5, 10.0, 24.0, 2.5),
+            "M14": (14.0, 21.0, 8.8, 11.0, 28.0, 2.5),
+            "M16": (16.0, 24.0, 10.0, 13.0, 30.0, 3.0),
+            "M20": (20.0, 30.0, 12.5, 16.0, 37.0, 3.0),
+            "M24": (24.0, 36.0, 15.0, 19.0, 44.0, 4.0),
+            "#6-32": (3.51, 7.94, 2.41, 2.78, 9.53, 0.81),
+            "#8-32": (4.17, 8.73, 2.78, 3.18, 11.11, 0.91),
+            "#10-24": (4.83, 9.53, 3.18, 3.18, 12.70, 1.24),
+            "1/4-20": (6.35, 11.11, 4.17, 5.56, 15.88, 1.65),
+            "5/16-18": (7.94, 12.70, 5.16, 6.75, 17.46, 1.65),
+            "3/8-16": (9.53, 14.29, 6.15, 8.33, 20.64, 1.65),
+            "1/2-13": (12.70, 19.05, 8.13, 11.11, 26.99, 2.41),
+            "5/8-11": (15.88, 23.81, 10.11, 13.89, 33.34, 2.41),
+            "3/4-10": (19.05, 28.58, 12.09, 16.27, 37.31, 3.40),
+            "1-8": (25.40, 38.10, 16.05, 21.83, 50.80, 3.40),
+        }
+        kind = str(params.get("kind") or "Hex Bolt")
+        unit_sys = str(params.get("unit_system") or "Metric (ISO)")
+        size = str(params.get("size") or "M10")
+        length_mm = max(3.0, float(params.get("length_mm", 40.0)))
+        d_shank, head_af, head_h, nut_h, w_od, w_t = fastener_table.get(size, fastener_table["M10"])
+        r_shank = d_shank * 0.5
+        r_hex = (head_af / math.sqrt(3.0))
+
+        def _make_cyl_part(r_outer, height, z_offset=0.0, segs=24, r_inner=0.0):
+            ang = np.linspace(0.0, 2.0 * np.pi, segs, endpoint=False)
+            z0, z1 = z_offset, z_offset + height
+            bo = np.stack([r_outer * np.cos(ang), r_outer * np.sin(ang), np.full(segs, z0)], axis=1)
+            to = np.stack([r_outer * np.cos(ang), r_outer * np.sin(ang), np.full(segs, z1)], axis=1)
+            if r_inner > 0.05:
+                bi = np.stack([r_inner * np.cos(ang), r_inner * np.sin(ang), np.full(segs, z0)], axis=1)
+                ti = np.stack([r_inner * np.cos(ang), r_inner * np.sin(ang), np.full(segs, z1)], axis=1)
+            else:
+                bi = np.zeros((segs, 3), dtype=np.float32); bi[:, 2] = z0
+                ti = np.zeros((segs, 3), dtype=np.float32); ti[:, 2] = z1
+            p_arr = np.vstack([bo, to, bi, ti]).astype(np.float32)
+            fl = []
+            for i in range(segs):
+                j = (i + 1) % segs
+                fl.append((i, j, segs + j)); fl.append((i, segs + j, segs + i))
+                fl.append((segs + i, segs + j, 3 * segs + j)); fl.append((segs + i, 3 * segs + j, 3 * segs + i))
+                fl.append((j, i, 2 * segs + i)); fl.append((j, 2 * segs + i, 2 * segs + j))
+                if r_inner > 0.05:
+                    fl.append((2 * segs + j, 2 * segs + i, 3 * segs + i)); fl.append((2 * segs + j, 3 * segs + i, 3 * segs + j))
+            return p_arr, np.asarray(fl, dtype=np.uint32)
+
+        parts_p, parts_f = [], []
+        v_off = 0
+        if kind == "Hex Bolt":
+            p1, f1 = _make_cyl_part(r_hex, head_h, 0.0, segs=6, r_inner=0.0)
+            p2, f2 = _make_cyl_part(r_shank, length_mm, -length_mm, segs=24, r_inner=0.0)
+            parts_p = [p1, p2]; parts_f = [f1, f2 + len(p1)]
+            dims = (head_af, r_hex * 2.0, head_h + length_mm)
+            vol_cm3 = (1.5 * math.sqrt(3.0) * (r_hex ** 2) * head_h + math.pi * (r_shank ** 2) * length_mm) / 1000.0
+        elif kind == "Socket Cap Screw":
+            r_cap = d_shank * 0.75
+            p1, f1 = _make_cyl_part(r_cap, d_shank, 0.0, segs=24, r_inner=r_shank * 0.42)
+            p2, f2 = _make_cyl_part(r_shank, length_mm, -length_mm, segs=24, r_inner=0.0)
+            parts_p = [p1, p2]; parts_f = [f1, f2 + len(p1)]
+            dims = (r_cap * 2.0, r_cap * 2.0, d_shank + length_mm)
+            vol_cm3 = (math.pi * (r_cap ** 2) * d_shank + math.pi * (r_shank ** 2) * length_mm) / 1000.0
+        elif kind == "Hex Nut":
+            p1, f1 = _make_cyl_part(r_hex, nut_h, -nut_h * 0.5, segs=6, r_inner=r_shank * 0.85)
+            parts_p = [p1]; parts_f = [f1]
+            dims = (head_af, r_hex * 2.0, nut_h)
+            vol_cm3 = (max(1.0, (1.5 * math.sqrt(3.0) * (r_hex ** 2) - math.pi * (r_shank * 0.85) ** 2) * nut_h)) / 1000.0
+        else:  # Flat Washer
+            p1, f1 = _make_cyl_part(w_od * 0.5, w_t, -w_t * 0.5, segs=32, r_inner=r_shank * 1.05)
+            parts_p = [p1]; parts_f = [f1]
+            dims = (w_od, w_od, w_t)
+            vol_cm3 = (math.pi * ((w_od * 0.5) ** 2 - (r_shank * 1.05) ** 2) * w_t) / 1000.0
+
+        pos = np.vstack(parts_p).astype(np.float32)
+        faces = np.vstack(parts_f).astype(np.uint32)
+        fn = np.cross(pos[faces[:, 1]] - pos[faces[:, 0]], pos[faces[:, 2]] - pos[faces[:, 0]])
+        vn = np.zeros_like(pos, dtype=np.float32)
+        np.add.at(vn, faces[:, 0], fn); np.add.at(vn, faces[:, 1], fn); np.add.at(vn, faces[:, 2], fn)
+        ln = np.linalg.norm(vn, axis=1, keepdims=True)
+        vn = np.divide(vn, np.where(ln > 1e-8, ln, 1.0)).astype(np.float32)
+        uv = np.zeros((len(pos), 2), dtype=np.float32)
+        interleaved = np.hstack([pos, vn, uv]).astype(np.float32)
+        area_cm2 = float(0.5 * np.linalg.norm(fn, axis=1).sum()) / 100.0
+
+        _push_document_undo()
+        offset_x = len(cad_document.parts) * max(dims[0] * 2.0, 45.0)
+        tag = size.replace("/", "-").replace("#", "No")
+        new_part = cad_document.add_part(
+            name=f"{kind.replace(' ', '_')}_{tag}",
+            dimensions_mm=dims,
+            volume_cm3=vol_cm3,
+            surface_area_cm2=area_cm2,
+            mesh_type="imported_mesh",
+            params={
+                "is_fastener": True,
+                "fastener_kind": kind,
+                "unit_system": unit_sys,
+                "size": size,
+                "length_mm": length_mm,
+                "color_hex": "#9aa4b2",
+                "metallic": 0.92,
+                "roughness": 0.24,
+                "opacity": 1.0,
+            },
+            position_mm=[offset_x, 0.0, 0.0],
+        )
+        new_part.mesh_vertices = interleaved
+        new_part.mesh_indices = faces.reshape(-1)
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {size} {kind} ({unit_sys})"))
+
+    elif command == "WIRE_CREATE":
+        # Exact conductor OD (mm) + typical insulation wall for 24 AWG -> 1000 kcmil
+        awg_od_mm = {
+            "24 AWG": 1.45, "22 AWG": 1.65, "20 AWG": 1.90, "18 AWG": 2.25,
+            "16 AWG": 2.65, "14 AWG": 3.20, "12 AWG": 3.70, "10 AWG": 4.40,
+            "8 AWG": 5.90, "6 AWG": 7.10, "4 AWG": 8.90, "2 AWG": 10.60,
+            "1/0 AWG": 13.0, "2/0 AWG": 14.3, "4/0 AWG": 17.5,
+            "250 kcmil": 19.6, "500 kcmil": 25.8, "750 kcmil": 30.8, "1000 kcmil": 35.1,
+        }
+        ins_colors = {
+            "Red (+)": "#dc2626", "Black (-)": "#1f2937", "Yellow": "#eab308",
+            "Green (GND)": "#16a34a", "Blue": "#2563eb", "Orange (HV)": "#f97316",
+        }
+        gauge = str(params.get("gauge") or "12 AWG")
+        length_mm = max(10.0, float(params.get("length_mm", 300.0)))
+        insulation = str(params.get("insulation") or "Red (+)")
+        rating = str(params.get("voltage_rating") or "600V THHN")
+        od = awg_od_mm.get(gauge, 3.70)
+        r = od * 0.5
+        segs = 20
+        ang = np.linspace(0.0, 2.0 * np.pi, segs, endpoint=False)
+        x0, x1 = -length_mm * 0.5, length_mm * 0.5
+        left = np.stack([np.full(segs, x0), r * np.cos(ang), r * np.sin(ang)], axis=1)
+        right = np.stack([np.full(segs, x1), r * np.cos(ang), r * np.sin(ang)], axis=1)
+        lc = np.array([[x0, 0.0, 0.0]], dtype=np.float32)
+        rc = np.array([[x1, 0.0, 0.0]], dtype=np.float32)
+        pos = np.vstack([left, right, lc, rc]).astype(np.float32)
+        fl = []
+        for i in range(segs):
+            j = (i + 1) % segs
+            fl.append((i, j, segs + j)); fl.append((i, segs + j, segs + i))
+            fl.append((2 * segs, j, i))
+            fl.append((2 * segs + 1, segs + i, segs + j))
+        faces = np.asarray(fl, dtype=np.uint32)
+        fn = np.cross(pos[faces[:, 1]] - pos[faces[:, 0]], pos[faces[:, 2]] - pos[faces[:, 0]])
+        vn = np.zeros_like(pos, dtype=np.float32)
+        np.add.at(vn, faces[:, 0], fn); np.add.at(vn, faces[:, 1], fn); np.add.at(vn, faces[:, 2], fn)
+        ln = np.linalg.norm(vn, axis=1, keepdims=True)
+        vn = np.divide(vn, np.where(ln > 1e-8, ln, 1.0)).astype(np.float32)
+        uv = np.zeros((len(pos), 2), dtype=np.float32)
+        interleaved = np.hstack([pos, vn, uv]).astype(np.float32)
+        area_cm2 = float(0.5 * np.linalg.norm(fn, axis=1).sum()) / 100.0
+        vol_cm3 = (math.pi * (r ** 2) * length_mm) / 1000.0
+
+        _push_document_undo()
+        offset_y = len(cad_document.parts) * max(od * 3.0, 20.0)
+        new_part = cad_document.add_part(
+            name=f"Wire_{gauge.replace(' ', '_').replace('/', '-')}",
+            dimensions_mm=(length_mm, od, od),
+            volume_cm3=vol_cm3,
+            surface_area_cm2=area_cm2,
+            mesh_type="imported_mesh",
+            params={
+                "is_wire": True,
+                "gauge": gauge,
+                "length_mm": length_mm,
+                "insulation": insulation,
+                "voltage_rating": rating,
+                "color_hex": ins_colors.get(insulation, "#dc2626"),
+                "metallic": 0.08,
+                "roughness": 0.42,
+                "opacity": 1.0,
+            },
+            position_mm=[0.0, offset_y, 0.0],
+        )
+        new_part.mesh_vertices = interleaved
+        new_part.mesh_indices = faces.reshape(-1)
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {gauge} wire ({length_mm:.0f} mm, OD={od:.2f} mm, {rating})"))
+
+    elif command == "ELEC_COMPONENT_CREATE":
+        kind = str(params.get("kind") or "Copper Busbar")
+        l_mm = max(5.0, float(params.get("length_mm", 120.0)))
+        w_mm = max(3.0, float(params.get("width_mm", 25.0)))
+        t_mm = max(1.0, float(params.get("thickness_mm", 6.0)))
+        color = "#d97742" if "Copper" in kind else ("#cbd5e1" if "Lug" in kind else "#1e293b")
+        metal = 0.96 if "Copper" in kind or "Lug" in kind else 0.12
+        rough = 0.22 if metal > 0.5 else 0.55
+        if kind == "Fuse/Relay Block":
+            t_mm = max(t_mm, 28.0)
+        _push_document_undo()
+        offset_x = len(cad_document.parts) * max(w_mm * 2.5, 50.0)
+        new_part = cad_document.add_part(
+            name=kind.replace("/", "_").replace(" ", "_"),
+            dimensions_mm=(l_mm, w_mm, t_mm),
+            volume_cm3=(l_mm * w_mm * t_mm) / 1000.0,
+            surface_area_cm2=(2.0 * (l_mm * w_mm + w_mm * t_mm + t_mm * l_mm)) / 100.0,
+            mesh_type="box",
+            params={
+                "is_electrical": True,
+                "component_kind": kind,
+                "color_hex": color,
+                "metallic": metal,
+                "roughness": rough,
+                "opacity": 1.0,
+            },
+            position_mm=[offset_x, 0.0, 0.0],
+        )
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {kind} ({l_mm:.0f} x {w_mm:.0f} x {t_mm:.1f} mm)"))
+
+    elif command == "PCB_CREATE":
+        mask_colors = {
+            "Green": "#15803d", "Matte Black": "#111827", "Blue": "#1d4ed8",
+            "Red": "#b91c1c", "White": "#e5e7eb",
+        }
+        kind = str(params.get("kind") or "FR-4 Board")
+        w_mm = max(2.0, float(params.get("width_mm", 100.0)))
+        h_mm = max(2.0, float(params.get("height_mm", 80.0)))
+        t_mm = max(0.4, float(params.get("thickness_mm", 1.6)))
+        soldermask = str(params.get("soldermask") or "Green")
+        if kind == "QFP/SMD IC":
+            color, metal, rough = "#1f2937", 0.15, 0.55
+            dims = (min(w_mm, 20.0), min(h_mm, 20.0), max(t_mm, 2.2))
+            mesh_t = "box"
+        elif kind == "DIP Header":
+            color, metal, rough = "#0f172a", 0.25, 0.45
+            dims = (min(w_mm, 38.0), 8.5, 11.0)
+            mesh_t = "box"
+        elif kind == "Electrolytic Cap":
+            color, metal, rough = "#2563eb", 0.72, 0.28
+            d = min(w_mm, 12.5)
+            dims = (d, d, max(t_mm, 22.0))
+            mesh_t = "cylinder"
+        else:
+            color, metal, rough = mask_colors.get(soldermask, "#15803d"), 0.14, 0.36
+            dims = (w_mm, h_mm, t_mm)
+            mesh_t = "box"
+
+        _push_document_undo()
+        offset_x = len(cad_document.parts) * max(dims[0] * 1.3, 40.0)
+        new_part = cad_document.add_part(
+            name=f"PCB_{kind.replace('/', '_').replace(' ', '_')}",
+            dimensions_mm=dims,
+            volume_cm3=(dims[0] * dims[1] * dims[2]) / 1000.0,
+            surface_area_cm2=(2.0 * (dims[0] * dims[1] + dims[1] * dims[2] + dims[2] * dims[0])) / 100.0,
+            mesh_type=mesh_t,
+            params={
+                "is_pcb": True,
+                "pcb_kind": kind,
+                "soldermask": soldermask,
+                "color_hex": color,
+                "metallic": metal,
+                "roughness": rough,
+                "opacity": 1.0,
+            },
+            position_mm=[offset_x, 0.0, 0.0],
+        )
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {kind} ({dims[0]:.1f} x {dims[1]:.1f} x {dims[2]:.1f} mm)"))
+
     elif command == "JOINT_COMMIT":
         datum_a = params.get("datum_a") or {}
         datum_b = params.get("datum_b") or {}
