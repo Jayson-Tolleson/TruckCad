@@ -1147,6 +1147,21 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         ]
     },
     {
+        "id": "btn-mesh-split",
+        "label": "Split Mesh",
+        "category": "Metrology & CNC",
+        "tooltip": "Split selected mesh into separate unfused connected component parts",
+        "icon": "scissors",
+        "hotkey": None,
+        "command": "MESH_SPLIT",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "min_faces", "label": "Min Faces per Part", "type": "number", "default": 4, "step": 1},
+            {"key": "hide_original", "label": "Hide Original", "type": "boolean", "default": True}
+        ]
+    },
+    {
         "id": "btn-mesh-optimize",
         "label": "Mesh Optimize",
         "category": "Metrology & CNC",

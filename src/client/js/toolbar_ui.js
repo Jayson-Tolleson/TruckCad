@@ -98,7 +98,7 @@ export class ToolbarUI {
         btn.addEventListener('click', () => {
           const cmd = tool.command || tool.id;
           const isInteractiveTool = tool.category === 'Primitives' || tool.category === 'Features' || (tool.schema && tool.schema.length > 0);
-          const skipForm = (cmd.startsWith('FILE_') && cmd !== 'FILE_EXPORT') || (cmd.startsWith('VIEW_') && cmd !== 'VIEW_APPEARANCE') || cmd.startsWith('SELECTION_FILTER_') || cmd.startsWith('SKETCH_') || cmd === 'SYSTEM_HELP';
+          const skipForm = (cmd.startsWith('FILE_') && cmd !== 'FILE_EXPORT') || (cmd.startsWith('VIEW_') && cmd !== 'VIEW_APPEARANCE') || cmd.startsWith('SELECTION_FILTER_') || cmd.startsWith('SKETCH_') || cmd === 'SYSTEM_HELP' || cmd === 'SCRIPT_RUNNER';
           if (isInteractiveTool && !skipForm) {
             this.onActionExecuted(tool, null);
           } else {
@@ -189,7 +189,7 @@ export class ToolbarUI {
         cmd.startsWith('EXPORT_') || cmd === 'FILE_EXPORT' ||
         cmd.startsWith('SHADING_') ||
         cmd.startsWith('SELECTION_FILTER_') || cmd === 'SNAP_TOGGLE' ||
-        cmd.startsWith('VIEW_') || cmd.startsWith('SKETCH_') || cmd === 'SYSTEM_PREFERENCES' || cmd === 'SYSTEM_HELP' || cmd === 'COLLAB_SHARE') {
+        cmd.startsWith('VIEW_') || cmd.startsWith('SKETCH_') || cmd === 'SYSTEM_PREFERENCES' || cmd === 'SYSTEM_HELP' || cmd === 'COLLAB_SHARE' || cmd === 'SCRIPT_RUNNER' || cmd === 'MESH_SPLIT') {
       this.onActionExecuted(tool, overrideParams);
       return;
     }

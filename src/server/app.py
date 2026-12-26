@@ -1437,6 +1437,217 @@ async def export_model_route():
     return jsonify({"error": f"Unsupported export format: {fmt}"}), 400
 
 
+
+
+@app.route("/api/script/run", methods=["POST"])
+async def run_cadquery_script():
+    """Execute a pasted or dropped CadQuery Python script in the isolated .venv worker and import its output into the viewport."""
+    import subprocess
+    import tempfile
+    import shutil
+    from pathlib import Path as _Path
+
+    data = await request.get_json(silent=True) or {}
+    code = str(data.get("code") or "").strip()
+    script_name = str(data.get("filename") or "script.py").strip() or "script.py"
+    if not code:
+        return jsonify({"error": "No Python script provided. Paste code or drop a .py file."}), 400
+    if len(code) > 500_000:
+        return jsonify({"error": "Script exceeds 500 KB limit."}), 400
+
+    # Resolve isolated CadQuery worker python (falls back to current python only if .venv missing)
+    project_root = _Path(__file__).resolve().parents[2]
+    configured = os.environ.get("GP3D_CADQUERY_PYTHON")
+    candidates = [_Path(configured).expanduser()] if configured else []
+    candidates.append(project_root / ".venv" / "bin" / "python")
+    interpreter = next((c.resolve() for c in candidates if c.is_file() and os.access(c, os.X_OK)), _Path(sys.executable))
+
+    work_dir = _Path(tempfile.mkdtemp(prefix="gp3d_script_"))
+    try:
+        user_script = work_dir / "user_script.py"
+        user_script.write_text(code, encoding="utf-8")
+
+        runner_script = work_dir / "_gp3d_runner.py"
+        runner_script.write_text(
+            "import glob, os, runpy, sys\n"
+            "import pathlib\n"
+            "work = pathlib.Path(sys.argv[1])\n"
+            "os.chdir(work)\n"
+            "ns = runpy.run_path(str(work / 'user_script.py'), run_name='__main__')\n"
+            "outs = sorted(glob.glob('*.step') + glob.glob('*.stp') + glob.glob('*.stl'), key=os.path.getmtime, reverse=True)\n"
+            "if not outs:\n"
+            "    obj = None\n"
+            "    if callable(ns.get('build_part')):\n"
+            "        obj = ns['build_part']()\n"
+            "    else:\n"
+            "        for k in ('result', 'asm', 'assembly', 'part', 'solid', 'model'):\n"
+            "            if ns.get(k) is not None:\n"
+            "                obj = ns[k]\n"
+            "                break\n"
+            "    if obj is not None:\n"
+            "        import cadquery as cq\n"
+            "        out_file = 'script_output.step'\n"
+            "        if isinstance(obj, cq.Assembly):\n"
+            "            obj.save(out_file, exportType='STEP')\n"
+            "        elif hasattr(obj, 'exportStep'):\n"
+            "            obj.exportStep(out_file)\n"
+            "        else:\n"
+            "            cq.exporters.export(obj, out_file, exportType='STEP')\n"
+            "        print(f'[GP3D] Auto-exported {out_file}')\n"
+            "        outs = [out_file]\n"
+            "if not outs:\n"
+            "    print('[GP3D] NO_OUTPUT_FILE', file=sys.stderr)\n"
+            "else:\n"
+            "    print(f'[GP3D] OUTPUT_FILE={outs[0]}')\n",
+            encoding="utf-8",
+        )
+
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            [str(interpreter), str(runner_script), str(work_dir)],
+            cwd=str(work_dir),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        stdout = (proc.stdout or "").strip()
+        stderr = (proc.stderr or "").strip()
+        if proc.returncode != 0:
+            return jsonify({
+                "status": "error",
+                "error": f"Script exited with code {proc.returncode}",
+                "stdout": stdout[-8000:],
+                "stderr": stderr[-8000:],
+                "python": str(interpreter),
+            }), 422
+
+        out_path = None
+        for line in stdout.splitlines():
+            if line.startswith("[GP3D] OUTPUT_FILE="):
+                cand = work_dir / line.split("=", 1)[1].strip()
+                if cand.is_file():
+                    out_path = cand
+                    break
+        if out_path is None:
+            found = sorted(
+                list(work_dir.glob("*.step")) + list(work_dir.glob("*.stp")) + list(work_dir.glob("*.stl")),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            if found:
+                out_path = found[0]
+
+        if out_path is None or out_path.stat().st_size == 0:
+            return jsonify({
+                "status": "error",
+                "error": "Script finished but produced no STEP or STL file (define build_part(), result, or save a .step/.stl file).",
+                "stdout": stdout[-8000:],
+                "stderr": stderr[-8000:],
+                "python": str(interpreter),
+            }), 422
+
+        safe_label = os.path.splitext(os.path.basename(script_name))[0] + out_path.suffix.lower()
+        content = out_path.read_bytes()
+        ingest_resp = await _ingest_file_bytes(content, safe_label, upload_mode="import")
+        status_code = ingest_resp[1] if isinstance(ingest_resp, tuple) else 200
+        resp_obj = ingest_resp[0] if isinstance(ingest_resp, tuple) else ingest_resp
+        payload = await resp_obj.get_json()
+        if isinstance(payload, dict):
+            payload["stdout"] = stdout[-8000:]
+            payload["stderr"] = stderr[-8000:]
+            payload["python"] = str(interpreter)
+            payload["output_file"] = out_path.name
+            return jsonify(payload), status_code
+        return ingest_resp
+    except subprocess.TimeoutExpired:
+        return jsonify({"status": "error", "error": "Script timed out after 180 seconds."}), 504
+    except Exception as exc:
+        app.logger.exception("Script runner failed")
+        return jsonify({"status": "error", "error": str(exc)}), 500
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+@app.route("/api/mesh/split", methods=["POST"])
+async def split_mesh_components():
+    """Split a selected part mesh into separate, registerable unfused connected components."""
+    import trimesh
+
+    data = await request.get_json(silent=True) or {}
+    part_id = data.get("part_id") or cad_document.selection.active_part_id
+    if not part_id or part_id not in cad_document.parts:
+        part_id = next(iter(cad_document.parts.keys()), None)
+    if not part_id:
+        return jsonify({"error": "No part loaded to split."}), 400
+
+    min_faces = max(1, int(data.get("min_faces", 4)))
+    hide_original = bool(data.get("hide_original", True))
+
+    src_part = cad_document.parts[part_id]
+    verts, indices = src_part.generate_mesh()
+    verts = np.ascontiguousarray(verts, dtype=np.float32)
+    indices = np.ascontiguousarray(indices, dtype=np.uint32).reshape(-1)
+    if len(verts) == 0 or len(indices) < 3:
+        return jsonify({"error": f"Part '{src_part.name}' has no triangle mesh to split."}), 422
+
+    def _do_split():
+        positions = np.ascontiguousarray(verts[:, :3], dtype=np.float64)
+        faces = indices.reshape((-1, 3))
+        tm = trimesh.Trimesh(vertices=positions, faces=faces, process=True)
+        comps = tm.split(only_watertight=False)
+        kept = [c for c in comps if len(c.faces) >= min_faces]
+        return len(comps), kept
+
+    total_found, components = await asyncio.to_thread(_do_split)
+    if len(components) <= 1:
+        return jsonify({
+            "status": "success",
+            "message": f"'{src_part.name}' is already a single connected mesh ({total_found} component(s), {len(components)} >= {min_faces} faces).",
+            "split_count": 0,
+            "total_found": total_found,
+            "part_ids": [part_id],
+            "document": cad_document.to_dict(),
+            "parts_geometry": cad_document.get_parts_geometry_manifest(),
+        })
+
+    _push_document_undo()
+    created_ids = []
+    base_name = src_part.name or "Mesh"
+    for idx, comp in enumerate(components, start=1):
+        comp_pos = np.ascontiguousarray(comp.vertices, dtype=np.float32)
+        comp_norm = np.ascontiguousarray(comp.vertex_normals, dtype=np.float32)
+        comp_uv = np.zeros((len(comp_pos), 2), dtype=np.float32)
+        interleaved = np.hstack([comp_pos, comp_norm, comp_uv]).astype(np.float32)
+        comp_idx = np.ascontiguousarray(comp.faces.reshape(-1), dtype=np.uint32)
+        b_min = comp_pos.min(axis=0)
+        b_max = comp_pos.max(axis=0)
+        extents = tuple(float(x) for x in (b_max - b_min))
+        new_part = cad_document.add_part(
+            name=f"{base_name}_part{idx:02d}",
+            dimensions_mm=extents,
+            part_type="imported",
+            custom_vbo=interleaved,
+            custom_ibo=comp_idx,
+        )
+        created_ids.append(new_part.part_id)
+
+    if hide_original:
+        src_part.visible = False
+
+    await _broadcast_document_state()
+    return jsonify({
+        "status": "success",
+        "message": f"Split '{base_name}' into {len(created_ids)} separate components ({total_found} total shells found).",
+        "split_count": len(created_ids),
+        "total_found": total_found,
+        "original_part_id": part_id,
+        "part_ids": created_ids,
+        "document": cad_document.to_dict(),
+        "parts_geometry": cad_document.get_parts_geometry_manifest(),
+    })
+
+
 def run_workstation(host: str = "0.0.0.0", port: int = 5000):
     """Launches the Hypercorn ASGI server binding to port 5000."""
     config = Config()

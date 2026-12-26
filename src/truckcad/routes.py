@@ -942,7 +942,7 @@ def _build_cadquery_script(
         'DETECTED_PRIMITIVES = [',
     ]
     for prim in primitives[:120]:
-        kind = prim.get("kind", "unknown")
+        kind = prim.get("type") or prim.get("kind") or "unknown"
         entry = {"kind": kind}
         for key in ("radius", "height", "ref_radius", "half_angle_deg", "is_full", "arc_span_rad"):
             if key in prim and prim[key] is not None:
@@ -974,7 +974,7 @@ def _build_cadquery_script(
         '    """Construct CadQuery solids for every detected cylinder, cone, and sphere."""',
         '    solids = []',
         '    for prim in DETECTED_PRIMITIVES:',
-        '        kind = prim.get("kind")',
+        '        kind = prim.get("kind") or prim.get("type")',
         '        try:',
         '            if kind == "cylinder":',
         '                r = max(float(prim.get("radius", 1.0)), 0.05)',
@@ -1012,7 +1012,7 @@ def _build_cadquery_script(
         '    result = build_part()',
         '    out_step = f"{PART_ID}_{PART_NAME}_cadquery.step"',
         '    result.save(out_step, exportType="STEP")',
-        '    print(f"Saved {out_step}")',
+        '    print(f"Saved {out_step} with {len(result.children) - 1} primitive solid(s)")',
         '',
     ]
     return "\n".join(lines)
