@@ -101,6 +101,62 @@ export class ActionPaneUI {
             this.activeParams[field.key] = e.target.checked;
             this.onParamChange(field.key, e.target.checked, this.activeParams);
           });
+        } else if (field.type === 'range') {
+          const wrap = document.createElement('div');
+          wrap.style.display = 'flex';
+          wrap.style.alignItems = 'center';
+          wrap.style.gap = '6px';
+          wrap.style.width = '140px';
+          const slider = document.createElement('input');
+          slider.type = 'range';
+          slider.id = `input-${field.key}`;
+          slider.min = field.min !== undefined ? String(field.min) : '0';
+          slider.max = field.max !== undefined ? String(field.max) : '1';
+          slider.step = field.step !== undefined ? String(field.step) : '0.05';
+          slider.value = String(currentVal);
+          slider.style.flex = '1';
+          slider.style.cursor = 'pointer';
+          const valBadge = document.createElement('span');
+          valBadge.id = `val-${field.key}`;
+          valBadge.style.fontSize = '10px';
+          valBadge.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+          valBadge.style.minWidth = '38px';
+          valBadge.style.textAlign = 'right';
+          valBadge.style.color = 'var(--accent-color)';
+          const fmtVal = (v) => {
+            const num = Number(v);
+            if (!Number.isFinite(num)) return String(v);
+            return (field.step && Number(field.step) >= 1) ? `${num.toFixed(0)}°` : num.toFixed(2);
+          };
+          valBadge.textContent = fmtVal(currentVal);
+          slider.addEventListener('input', (e) => {
+            const parsed = parseFloat(e.target.value);
+            const finalVal = Number.isFinite(parsed) ? parsed : 0;
+            this.activeParams[field.key] = finalVal;
+            valBadge.textContent = fmtVal(finalVal);
+            this.onParamChange(field.key, finalVal, this.activeParams);
+          });
+          wrap.appendChild(slider);
+          wrap.appendChild(valBadge);
+          row.appendChild(label);
+          row.appendChild(wrap);
+          form.appendChild(row);
+          return;
+        } else if (field.type === 'color') {
+          input = document.createElement('input');
+          input.type = 'color';
+          input.id = `input-${field.key}`;
+          input.value = /^#[0-9a-fA-F]{6}$/.test(String(currentVal)) ? String(currentVal) : '#4a7ab0';
+          input.style.width = '48px';
+          input.style.height = '22px';
+          input.style.padding = '0';
+          input.style.border = '1px solid var(--border-panel)';
+          input.style.borderRadius = '3px';
+          input.style.cursor = 'pointer';
+          input.addEventListener('input', (e) => {
+            this.activeParams[field.key] = e.target.value;
+            this.onParamChange(field.key, e.target.value, this.activeParams);
+          });
         } else {
           input = document.createElement('input');
           input.type = field.type || 'number';
@@ -172,8 +228,9 @@ export class ActionPaneUI {
         data[f.key] = this.activeParams[f.key] ?? f.default;
       } else if (f.type === 'boolean') {
         data[f.key] = el.checked;
-      } else if (f.type === 'number') {
-        data[f.key] = parseFloat(el.value) || 0;
+      } else if (f.type === 'number' || f.type === 'range') {
+        const parsed = parseFloat(el.value);
+        data[f.key] = Number.isFinite(parsed) ? parsed : 0;
       } else {
         data[f.key] = el.value;
       }

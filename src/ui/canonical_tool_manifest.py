@@ -721,8 +721,9 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 3,
         "legacy_ids": [],
         "schema": [
-            {"key": "angle_deg", "label": "Angle (°)", "type": "number", "default": 45.0, "step": 5.0},
-            {"key": "axis", "label": "Rotation Axis", "type": "select", "options": ["Z", "Y", "X"], "default": "Z"}
+            {"key": "rot_x", "label": "Rotate X (°)", "type": "range", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0},
+            {"key": "rot_y", "label": "Rotate Y (°)", "type": "range", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0},
+            {"key": "rot_z", "label": "Rotate Z (°)", "type": "range", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0}
         ]
     },
     {
@@ -1231,10 +1232,11 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 3,
         "legacy_ids": ["btn-mat-color"],
         "schema": [
-            {"key": "opacity", "label": "Opacity (0.1-1.0)", "type": "number", "default": 1.0, "step": 0.05},
-            {"key": "color_hex", "label": "Color (#RRGGBB)", "type": "text", "default": "#4a7ab0"},
-            {"key": "metallic", "label": "Metallic", "type": "number", "default": 0.8, "step": 0.05},
-            {"key": "roughness", "label": "Roughness", "type": "number", "default": 0.3, "step": 0.05}
+            {"key": "shading_mode", "label": "Shading Pipeline", "type": "select", "options": ["Flat Lines", "Shaded", "Wireframe"], "default": "Flat Lines"},
+            {"key": "opacity", "label": "Opacity / Transparency", "type": "range", "default": 1.0, "min": 0.05, "max": 1.0, "step": 0.05},
+            {"key": "color_hex", "label": "Part Color", "type": "color", "default": "#4a7ab0"},
+            {"key": "metallic", "label": "Metallic", "type": "range", "default": 0.8, "min": 0.0, "max": 1.0, "step": 0.05},
+            {"key": "roughness", "label": "Roughness", "type": "range", "default": 0.3, "min": 0.0, "max": 1.0, "step": 0.05}
         ]
     },
 ]

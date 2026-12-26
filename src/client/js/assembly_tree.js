@@ -1,7 +1,8 @@
 /**
  * GeoParametric3D Interactive Assembly Tree & Feature DAG Controller (Left Drawer).
- * Supports single click, Ctrl/Meta toggle, Shift-range click, ArrowUp/ArrowDown,
- * Shift+ArrowUp/Shift+ArrowDown, Ctrl/Meta+A (select all), and Space visibility toggle.
+ * Supports click-to-expand/collapse dropdowns, B-Rep / composite STL sub-part breakout,
+ * individually selectable parts & sub-components, Ctrl/Meta toggle, Shift-range click,
+ * ArrowUp/ArrowDown, Ctrl/Meta+A (select all), and Space visibility toggle.
  */
 
 export class AssemblyTreeUI {
@@ -11,6 +12,11 @@ export class AssemblyTreeUI {
     this.onSelectionChange = options.onSelectionChange || (() => {});
     this.onVisibilityToggle = options.onVisibilityToggle || (() => {});
     this.onDeleteNodes = options.onDeleteNodes || (() => {});
+    this.onBreakoutPart = options.onBreakoutPart || null;
+
+    // Persist dropdown open/closed state across syncDocument calls
+    this.expandedState = new Map([['assy_root', true]]);
+    this.breakoutBusyIds = new Set();
 
     this.treeData = {
       id: 'assy_root',
@@ -38,8 +44,50 @@ export class AssemblyTreeUI {
     this.render();
   }
 
+  _isSelectableType(type) {
+    return type === 'PART' || type === 'SUBPART';
+  }
+
+  _getSelectableNodes(visibleOnly = false) {
+    const out = [];
+    const walk = (node) => {
+      if (this._isSelectableType(node.type)) out.push(node);
+      if (node.children && node.children.length > 0) {
+        if (!visibleOnly || this.isExpanded(node.id)) {
+          node.children.forEach(walk);
+        }
+      }
+    };
+    walk(this.treeData);
+    return out;
+  }
+
   _getPartNodes() {
-    return this.getAllFlatNodes().filter((n) => n.type === 'PART');
+    return this._getSelectableNodes(false);
+  }
+
+  isExpanded(nodeId) {
+    if (this.expandedState.has(nodeId)) return this.expandedState.get(nodeId);
+    const node = this.findNodeById(nodeId);
+    if (!node) return false;
+    return node.type === 'ASSEMBLY' ? true : !!node.expanded;
+  }
+
+  setExpanded(nodeId, expanded) {
+    this.expandedState.set(nodeId, !!expanded);
+    const node = this.findNodeById(nodeId);
+    if (node) node.expanded = !!expanded;
+    this.render();
+  }
+
+  toggleExpanded(nodeId) {
+    this.setExpanded(nodeId, !this.isExpanded(nodeId));
+  }
+
+  setBreakoutBusy(nodeId, busy) {
+    if (busy) this.breakoutBusyIds.add(nodeId);
+    else this.breakoutBusyIds.delete(nodeId);
+    this.render();
   }
 
   _notifySelection() {
@@ -51,7 +99,7 @@ export class AssemblyTreeUI {
     window.addEventListener('keydown', (e) => {
       if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
 
-      const partNodes = this._getPartNodes();
+      const partNodes = this._getSelectableNodes(true);
       if (e.code === 'Space') {
         if (this.selectedIds.size > 0) {
           e.preventDefault();
@@ -61,11 +109,12 @@ export class AssemblyTreeUI {
       }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-        if (partNodes.length > 0) {
+        const allSelectable = this._getSelectableNodes(false);
+        if (allSelectable.length > 0) {
           e.preventDefault();
-          this.selectedIds = new Set(partNodes.map((n) => n.id));
-          this.anchorId = partNodes[0].id;
-          this.lastSelectedId = partNodes[partNodes.length - 1].id;
+          this.selectedIds = new Set(allSelectable.map((n) => n.id));
+          this.anchorId = allSelectable[0].id;
+          this.lastSelectedId = allSelectable[allSelectable.length - 1].id;
           this._notifySelection();
         }
         return;
@@ -107,6 +156,10 @@ export class AssemblyTreeUI {
     return Array.from(this.selectedIds);
   }
 
+  setSelectedIds(ids) {
+    this.setSelected(ids);
+  }
+
   setSelected(nodeId) {
     this.selectedIds.clear();
     if (Array.isArray(nodeId)) {
@@ -125,6 +178,7 @@ export class AssemblyTreeUI {
   }
 
   resetToDefault() {
+    this.expandedState = new Map([['assy_root', true]]);
     this.treeData = {
       id: 'assy_root',
       name: 'Assembly_Main',
@@ -148,6 +202,20 @@ export class AssemblyTreeUI {
     this._notifySelection();
   }
 
+  _buildFeatureNodes(p) {
+    return (p.features || [])
+      .filter((f) => !String(f.name || '').endsWith(' Feature') && f.type !== `PRIMITIVE_${(p.mesh_type || '').toUpperCase()}`)
+      .map((f) => ({
+        id: f.feature_id,
+        name: f.name || f.type,
+        type: 'FEATURE',
+        active: false,
+        visible: true,
+        expanded: false,
+        children: []
+      }));
+  }
+
   syncDocument(docData) {
     if (!docData || !docData.parts) return;
     const partKeys = Object.keys(docData.parts);
@@ -156,33 +224,68 @@ export class AssemblyTreeUI {
       if (!validIds.has(id)) this.selectedIds.delete(id);
     }
 
-    const children = partKeys.map((pk) => {
+    // Build flat map of all nodes first
+    const nodeMap = new Map();
+    const byName = new Map();
+    partKeys.forEach((pk) => {
       const p = docData.parts[pk];
       const pid = p.part_id || pk;
-      const features = (p.features || [])
-        .filter((f) => !f.name.endsWith(' Feature') && f.type !== `PRIMITIVE_${(p.mesh_type || '').toUpperCase()}`)
-        .map((f) => ({
-          id: f.feature_id,
-          name: f.name || f.type,
-          type: 'FEATURE',
-          active: false,
-          visible: true,
-          children: []
-        }));
-      return {
+      const params = p.params || {};
+      const node = {
         id: pid,
         name: p.name || `Part ${pid}`,
         type: 'PART',
+        meshType: p.mesh_type || '',
+        sourceFormat: String(params.source_format || '').toLowerCase(),
+        breakoutKind: params.breakout_kind || '',
+        parentPartId: params.parent_part_id || null,
         active: this.selectedIds.has(pid),
         visible: p.visible !== false,
-        children: features
+        expanded: this.expandedState.has(pid) ? this.expandedState.get(pid) : false,
+        features: this._buildFeatureNodes(p),
+        subparts: [],
+        children: []
       };
+      nodeMap.set(pid, node);
+      if (node.name) byName.set(node.name, node);
     });
-    this.treeData.children = children;
-    if (this.selectedIds.size === 0 && children.length > 0) {
-      this.selectedIds = new Set([children[0].id]);
-      this.anchorId = children[0].id;
-      this.lastSelectedId = children[0].id;
+
+    // Attach B-Rep / STL breakout sub-parts under their parent node
+    const topLevel = [];
+    for (const node of nodeMap.values()) {
+      let parentNode = node.parentPartId && nodeMap.get(node.parentPartId);
+      if (!parentNode) {
+        // Fallback naming heuristic for previously split STEP/STL components
+        const m = /^(.*)_(?:part\d+|Solid_\d+)$/i.exec(node.name);
+        if (m && byName.has(m[1]) && byName.get(m[1]).id !== node.id) {
+          parentNode = byName.get(m[1]);
+        }
+      }
+      if (parentNode && parentNode.id !== node.id) {
+        node.type = 'SUBPART';
+        parentNode.subparts.push(node);
+      } else {
+        topLevel.push(node);
+      }
+    }
+
+    // Finalize children (breakout sub-parts first, then CAD feature nodes)
+    for (const node of nodeMap.values()) {
+      node.children = [...node.subparts, ...node.features];
+      if (node.subparts.length > 0 && !this.expandedState.has(node.id)) {
+        this.expandedState.set(node.id, true);
+        node.expanded = true;
+      }
+    }
+
+    this.treeData.children = topLevel;
+    this.treeData.expanded = this.expandedState.has('assy_root') ? this.expandedState.get('assy_root') : true;
+
+    const allSelectable = this._getSelectableNodes(false);
+    if (this.selectedIds.size === 0 && allSelectable.length > 0) {
+      this.selectedIds = new Set([allSelectable[0].id]);
+      this.anchorId = allSelectable[0].id;
+      this.lastSelectedId = allSelectable[0].id;
     } else if (!validIds.has(this.lastSelectedId) && this.selectedIds.size > 0) {
       const first = Array.from(this.selectedIds)[0];
       this.lastSelectedId = first;
@@ -214,11 +317,19 @@ export class AssemblyTreeUI {
     const node = this.findNodeById(nodeId);
     if (!node) return;
     node.visible = !node.visible;
-    if (node.type === 'ASSEMBLY' && node.children) {
-      node.children.forEach((child) => {
-        child.visible = node.visible;
-        this.onVisibilityToggle(child.id, child.visible);
-      });
+    if ((node.type === 'ASSEMBLY' || (node.type === 'PART' && node.subparts && node.subparts.length > 0)) && node.children) {
+      const cascade = (n, vis) => {
+        n.visible = vis;
+        if (this._isSelectableType(n.type)) {
+          this.onVisibilityToggle(n.id, vis);
+        }
+        if (n.children) n.children.forEach((c) => cascade(c, vis));
+      };
+      if (node.type === 'PART') {
+        // Parent envelope stays hidden/toggled independently when cascading sub-parts
+        this.onVisibilityToggle(node.id, node.visible);
+      }
+      node.children.forEach((child) => cascade(child, node.visible));
     } else {
       this.onVisibilityToggle(nodeId, node.visible);
     }
@@ -227,14 +338,21 @@ export class AssemblyTreeUI {
 
   handleNodeClick(nodeId, event) {
     const node = this.findNodeById(nodeId);
-    const partNodes = this._getPartNodes();
+    if (!node) return;
+    const partNodes = this._getSelectableNodes(true);
 
-    // Clicking the root Assembly selects all parts
-    if (node && node.type === 'ASSEMBLY') {
-      this.selectedIds = new Set(partNodes.map((n) => n.id));
-      this.anchorId = partNodes.length ? partNodes[0].id : null;
-      this.lastSelectedId = partNodes.length ? partNodes[partNodes.length - 1].id : null;
+    // Clicking the root Assembly selects all parts & sub-parts
+    if (node.type === 'ASSEMBLY') {
+      const allSel = this._getSelectableNodes(false);
+      this.selectedIds = new Set(allSel.map((n) => n.id));
+      this.anchorId = allSel.length ? allSel[0].id : null;
+      this.lastSelectedId = allSel.length ? allSel[allSel.length - 1].id : null;
       this._notifySelection();
+      return;
+    }
+
+    // Clicking a Feature row toggles/selects its parent if applicable
+    if (node.type === 'FEATURE') {
       return;
     }
 
@@ -292,13 +410,21 @@ export class AssemblyTreeUI {
     const row = document.createElement('div');
     row.className = 'property-row tree-node-row';
     row.style.paddingLeft = `${level * 14 + 4}px`;
+    row.style.paddingRight = '4px';
     row.style.cursor = 'pointer';
     row.style.borderRadius = '4px';
     row.style.transition = 'background 0.15s ease';
     row.style.userSelect = 'none';
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.justifyContent = 'space-between';
+    row.style.gap = '4px';
 
-    const partNodes = this._getPartNodes();
-    const isAllSelected = node.type === 'ASSEMBLY' && partNodes.length > 0 && partNodes.every((n) => this.selectedIds.has(n.id));
+    const hasChildren = !!(node.children && node.children.length > 0);
+    const expanded = hasChildren ? this.isExpanded(node.id) : false;
+
+    const allSel = this._getSelectableNodes(false);
+    const isAllSelected = node.type === 'ASSEMBLY' && allSel.length > 0 && allSel.every((n) => this.selectedIds.has(n.id));
     const isSelected = this.selectedIds.has(node.id) || isAllSelected;
     if (isSelected) {
       row.style.background = 'rgba(88, 166, 255, 0.22)';
@@ -308,34 +434,114 @@ export class AssemblyTreeUI {
     const leftSection = document.createElement('div');
     leftSection.style.display = 'flex';
     leftSection.style.alignItems = 'center';
-    leftSection.style.gap = '6px';
+    leftSection.style.gap = '4px';
+    leftSection.style.minWidth = '0';
+    leftSection.style.flex = '1';
 
-    const iconType = node.type === 'ASSEMBLY' ? 'folder' : 'box';
-    const typeTag = node.type === 'ASSEMBLY' ? '[A]' : '[P]';
+    // Dropdown caret for click-to-expand/collapse
+    const caret = document.createElement('span');
+    caret.style.display = 'inline-flex';
+    caret.style.alignItems = 'center';
+    caret.style.justifyContent = 'center';
+    caret.style.width = '14px';
+    caret.style.height = '14px';
+    caret.style.flexShrink = '0';
+    caret.style.fontSize = '10px';
+    caret.style.color = hasChildren ? 'var(--text-primary)' : 'transparent';
+    caret.textContent = hasChildren ? (expanded ? '▾' : '▸') : '·';
+    if (hasChildren) {
+      caret.title = expanded ? 'Collapse' : 'Expand';
+      caret.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.toggleExpanded(node.id);
+      });
+    }
+    leftSection.appendChild(caret);
 
-    leftSection.innerHTML = `
-      <span style="font-size: 10px; color: var(--text-muted); font-weight: bold;">${typeTag}</span>
-      <i data-lucide="${iconType}" style="width: 13px; height: 13px;"></i>
-      <span style="font-size: 11px; font-weight: ${isSelected ? '600' : '400'}">${node.name}</span>
-    `;
+    let iconType = 'box';
+    let typeTag = '[P]';
+    if (node.type === 'ASSEMBLY') { iconType = 'folder'; typeTag = '[A]'; }
+    else if (node.type === 'SUBPART') { iconType = 'component'; typeTag = node.breakoutKind === 'brep_solid' ? '[B]' : '[S]'; }
+    else if (node.type === 'FEATURE') { iconType = 'git-branch'; typeTag = '[F]'; }
+
+    const tagEl = document.createElement('span');
+    tagEl.style.fontSize = '9px';
+    tagEl.style.color = node.type === 'SUBPART' ? '#7dd3fc' : 'var(--text-muted)';
+    tagEl.style.fontWeight = 'bold';
+    tagEl.style.flexShrink = '0';
+    tagEl.textContent = typeTag;
+    leftSection.appendChild(tagEl);
+
+    const iconEl = document.createElement('i');
+    iconEl.setAttribute('data-lucide', iconType);
+    iconEl.style.width = '12px';
+    iconEl.style.height = '12px';
+    iconEl.style.flexShrink = '0';
+    leftSection.appendChild(iconEl);
+
+    const nameEl = document.createElement('span');
+    nameEl.style.fontSize = '11px';
+    nameEl.style.fontWeight = isSelected ? '600' : '400';
+    nameEl.style.whiteSpace = 'nowrap';
+    nameEl.style.overflow = 'hidden';
+    nameEl.style.textOverflow = 'ellipsis';
+    nameEl.style.opacity = node.visible === false ? '0.5' : '1';
+    nameEl.title = node.name;
+    nameEl.textContent = node.name;
+    leftSection.appendChild(nameEl);
+
+    if (node.subparts && node.subparts.length > 0) {
+      const badge = document.createElement('span');
+      badge.style.fontSize = '9px';
+      badge.style.padding = '0 5px';
+      badge.style.borderRadius = '8px';
+      badge.style.background = 'rgba(56, 189, 248, 0.16)';
+      badge.style.color = '#7dd3fc';
+      badge.style.flexShrink = '0';
+      badge.textContent = `${node.subparts.length}`;
+      badge.title = `${node.subparts.length} B-Rep / mesh sub-parts`;
+      leftSection.appendChild(badge);
+    }
 
     const rightSection = document.createElement('div');
     rightSection.style.display = 'flex';
     rightSection.style.alignItems = 'center';
-    rightSection.style.gap = '6px';
+    rightSection.style.gap = '4px';
+    rightSection.style.flexShrink = '0';
 
-    const eyeBtn = document.createElement('span');
-    eyeBtn.style.cursor = 'pointer';
-    eyeBtn.style.color = node.visible ? 'var(--accent-color)' : 'var(--text-muted)';
-    eyeBtn.title = node.visible ? 'Hide (Space)' : 'Show (Space)';
-    eyeBtn.innerHTML = `<i data-lucide="${node.visible ? 'eye' : 'eye-off'}" style="width: 13px; height: 13px;"></i>`;
+    // Inline B-Rep / composite STL breakout trigger button
+    if (node.type === 'PART' && typeof this.onBreakoutPart === 'function' && (!node.subparts || node.subparts.length === 0)) {
+      const splitBtn = document.createElement('span');
+      const isBusy = this.breakoutBusyIds.has(node.id);
+      splitBtn.style.cursor = isBusy ? 'wait' : 'pointer';
+      splitBtn.style.color = isBusy ? '#fde68a' : 'var(--text-muted)';
+      splitBtn.style.display = 'inline-flex';
+      splitBtn.style.alignItems = 'center';
+      splitBtn.title = isBusy ? 'Breaking out components…' : 'Break out B-Rep solids / unfused STL parts';
+      splitBtn.innerHTML = `<i data-lucide="${isBusy ? 'loader' : 'split'}" style="width: 12px; height: 12px;"></i>`;
+      splitBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!isBusy) this.onBreakoutPart(node.id, node.name);
+      });
+      rightSection.appendChild(splitBtn);
+    }
 
-    eyeBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.toggleNodeVisibility(node.id);
-    });
+    if (node.type !== 'FEATURE') {
+      const eyeBtn = document.createElement('span');
+      eyeBtn.style.cursor = 'pointer';
+      eyeBtn.style.display = 'inline-flex';
+      eyeBtn.style.alignItems = 'center';
+      eyeBtn.style.color = node.visible ? 'var(--accent-color)' : 'var(--text-muted)';
+      eyeBtn.title = node.visible ? 'Hide (Space)' : 'Show (Space)';
+      eyeBtn.innerHTML = `<i data-lucide="${node.visible ? 'eye' : 'eye-off'}" style="width: 12px; height: 12px;"></i>`;
 
-    rightSection.appendChild(eyeBtn);
+      eyeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.toggleNodeVisibility(node.id);
+      });
+      rightSection.appendChild(eyeBtn);
+    }
+
     row.appendChild(leftSection);
     row.appendChild(rightSection);
 
@@ -345,7 +551,7 @@ export class AssemblyTreeUI {
     });
     parentEl.appendChild(row);
 
-    if (node.children && node.children.length > 0) {
+    if (hasChildren && expanded) {
       node.children.forEach((child) => this._renderNode(child, parentEl, level + 1));
     }
   }

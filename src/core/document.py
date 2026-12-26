@@ -168,6 +168,41 @@ class FeatureDAG:
         self.execution_order = order
 
 
+def _apply_part_transform(
+    verts: np.ndarray,
+    scale: List[float],
+    rotation_deg: List[float],
+    position_mm: List[float],
+) -> np.ndarray:
+    """Apply scale -> XYZ Euler rotation (deg) -> translation to an (N, 8) VBO (pos, normal, uv)."""
+    sx, sy, sz = float(scale[0]), float(scale[1]), float(scale[2])
+    verts[:, 0] *= sx
+    verts[:, 1] *= sy
+    verts[:, 2] *= sz
+
+    rx_d, ry_d, rz_d = float(rotation_deg[0]), float(rotation_deg[1]), float(rotation_deg[2])
+    if abs(rx_d) > 1e-6 or abs(ry_d) > 1e-6 or abs(rz_d) > 1e-6:
+        rx, ry, rz = np.radians(rx_d), np.radians(ry_d), np.radians(rz_d)
+        cx, sx_r = np.cos(rx), np.sin(rx)
+        cy, sy_r = np.cos(ry), np.sin(ry)
+        cz, sz_r = np.cos(rz), np.sin(rz)
+        Rx = np.array([[1.0, 0.0, 0.0], [0.0, cx, -sx_r], [0.0, sx_r, cx]], dtype=np.float32)
+        Ry = np.array([[cy, 0.0, sy_r], [0.0, 1.0, 0.0], [-sy_r, 0.0, cy]], dtype=np.float32)
+        Rz = np.array([[cz, -sz_r, 0.0], [sz_r, cz, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32)
+        R = Rz @ Ry @ Rx
+        verts[:, 0:3] = verts[:, 0:3] @ R.T
+        normals = verts[:, 3:6] @ R.T
+        norms = np.linalg.norm(normals, axis=1, keepdims=True)
+        norms = np.where(norms > 1e-8, norms, 1.0)
+        verts[:, 3:6] = normals / norms
+
+    px, py, pz = float(position_mm[0]), float(position_mm[1]), float(position_mm[2])
+    verts[:, 0] += px
+    verts[:, 1] += py
+    verts[:, 2] += pz
+    return verts
+
+
 @dataclass
 class PartDefinition:
     part_id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -215,17 +250,7 @@ class PartDefinition:
                 raise ValueError(
                     "Imported triangle index count must be divisible by 3"
                 )
-            # Keep imported meshes responsive to the same basic object transforms
-            # used by primitive parts. Rotation is still handled by the renderer's
-            # future object-matrix path, just as it is for generated primitives.
-            sx, sy, sz = self.scale
-            verts[:, 0] *= sx
-            verts[:, 1] *= sy
-            verts[:, 2] *= sz
-            px, py, pz = self.position_mm
-            verts[:, 0] += px
-            verts[:, 1] += py
-            verts[:, 2] += pz
+            verts = _apply_part_transform(verts, self.scale, self.rotation_deg, self.position_mm)
             return verts, indices
 
         from src.server.mesh_utils import (
@@ -298,16 +323,7 @@ class PartDefinition:
         verts = np.ascontiguousarray(verts, dtype=np.float32).copy()
         indices = np.ascontiguousarray(indices, dtype=np.uint32).reshape(-1).copy()
 
-        sx, sy, sz = self.scale
-        verts[:, 0] *= sx
-        verts[:, 1] *= sy
-        verts[:, 2] *= sz
-
-        px, py, pz = self.position_mm
-        verts[:, 0] += px
-        verts[:, 1] += py
-        verts[:, 2] += pz
-
+        verts = _apply_part_transform(verts, self.scale, self.rotation_deg, self.position_mm)
         return verts, indices
 
 
@@ -518,6 +534,7 @@ class CADDocument:
                     "material": p.material,
                     "density": p.density_g_cm3,
                     "visible": p.visible,
+                    "params": dict(p.params or {}),
                     "topology_count": len(p.topology_map),
                     "features": [
                         {

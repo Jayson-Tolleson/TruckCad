@@ -9,6 +9,7 @@ import asyncio
 import copy
 import os
 import struct
+import sys
 import numpy as np
 from quart import Quart, websocket, jsonify, request, send_from_directory
 from hypercorn.config import Config
@@ -274,10 +275,18 @@ async def execute_toolbar_action():
                 part.position_mm[1] += float(params.get("dy_mm", 0.0))
                 part.position_mm[2] += float(params.get("dz_mm", 0.0))
             elif command == "TRANSFORM_ROTATE":
-                ang = float(params.get("angle_deg", 0.0))
-                ax = str(params.get("axis", "Z")).upper()
-                idx_ax = {"X": 0, "Y": 1, "Z": 2}.get(ax, 2)
-                part.rotation_deg[idx_ax] += ang
+                if any(k in params for k in ("rot_x", "rot_y", "rot_z")):
+                    if "rot_x" in params:
+                        part.rotation_deg[0] = float(params.get("rot_x", part.rotation_deg[0]))
+                    if "rot_y" in params:
+                        part.rotation_deg[1] = float(params.get("rot_y", part.rotation_deg[1]))
+                    if "rot_z" in params:
+                        part.rotation_deg[2] = float(params.get("rot_z", part.rotation_deg[2]))
+                else:
+                    ang = float(params.get("angle_deg", 0.0))
+                    ax = str(params.get("axis", "Z")).upper()
+                    idx_ax = {"X": 0, "Y": 1, "Z": 2}.get(ax, 2)
+                    part.rotation_deg[idx_ax] += ang
             elif command == "TRANSFORM_SCALE":
                 factor = max(0.01, float(params.get("factor", 1.0)))
                 part.scale = [part.scale[0] * factor, part.scale[1] * factor, part.scale[2] * factor]
@@ -1447,23 +1456,24 @@ async def run_cadquery_script():
     import shutil
     from pathlib import Path as _Path
 
-    data = await request.get_json(silent=True) or {}
-    code = str(data.get("code") or "").strip()
-    script_name = str(data.get("filename") or "script.py").strip() or "script.py"
-    if not code:
-        return jsonify({"error": "No Python script provided. Paste code or drop a .py file."}), 400
-    if len(code) > 500_000:
-        return jsonify({"error": "Script exceeds 500 KB limit."}), 400
-
-    # Resolve isolated CadQuery worker python (falls back to current python only if .venv missing)
-    project_root = _Path(__file__).resolve().parents[2]
-    configured = os.environ.get("GP3D_CADQUERY_PYTHON")
-    candidates = [_Path(configured).expanduser()] if configured else []
-    candidates.append(project_root / ".venv" / "bin" / "python")
-    interpreter = next((c.resolve() for c in candidates if c.is_file() and os.access(c, os.X_OK)), _Path(sys.executable))
-
-    work_dir = _Path(tempfile.mkdtemp(prefix="gp3d_script_"))
+    work_dir = None
     try:
+        data = await request.get_json(silent=True) or {}
+        code = str(data.get("code") or "").strip()
+        script_name = str(data.get("filename") or "script.py").strip() or "script.py"
+        if not code:
+            return jsonify({"status": "error", "error": "No Python script provided. Paste code or drop a .py file."}), 400
+        if len(code) > 500_000:
+            return jsonify({"status": "error", "error": "Script exceeds 500 KB limit."}), 400
+
+        # Resolve isolated CadQuery worker python (falls back to current python only if .venv missing)
+        project_root = _Path(__file__).resolve().parents[2]
+        configured = os.environ.get("GP3D_CADQUERY_PYTHON")
+        candidates = [_Path(configured).expanduser()] if configured else []
+        candidates.append(project_root / ".venv" / "bin" / "python")
+        interpreter = next((c.resolve() for c in candidates if c.is_file() and os.access(c, os.X_OK)), _Path(sys.executable))
+
+        work_dir = _Path(tempfile.mkdtemp(prefix="gp3d_script_"))
         user_script = work_dir / "user_script.py"
         user_script.write_text(code, encoding="utf-8")
 
@@ -1552,21 +1562,32 @@ async def run_cadquery_script():
         ingest_resp = await _ingest_file_bytes(content, safe_label, upload_mode="import")
         status_code = ingest_resp[1] if isinstance(ingest_resp, tuple) else 200
         resp_obj = ingest_resp[0] if isinstance(ingest_resp, tuple) else ingest_resp
-        payload = await resp_obj.get_json()
+        payload = await resp_obj.get_json(silent=True) if hasattr(resp_obj, "get_json") else None
         if isinstance(payload, dict):
             payload["stdout"] = stdout[-8000:]
             payload["stderr"] = stderr[-8000:]
             payload["python"] = str(interpreter)
             payload["output_file"] = out_path.name
             return jsonify(payload), status_code
-        return ingest_resp
+        raw_body = ""
+        if hasattr(resp_obj, "get_data"):
+            raw_body = (await resp_obj.get_data(as_text=True))[:1200]
+        return jsonify({
+            "status": "error" if status_code >= 400 else "success",
+            "error": raw_body or "Unexpected non-JSON response from importer.",
+            "stdout": stdout[-8000:],
+            "stderr": stderr[-8000:],
+            "python": str(interpreter),
+            "output_file": out_path.name,
+        }), status_code
     except subprocess.TimeoutExpired:
         return jsonify({"status": "error", "error": "Script timed out after 180 seconds."}), 504
     except Exception as exc:
         app.logger.exception("Script runner failed")
-        return jsonify({"status": "error", "error": str(exc)}), 500
+        return jsonify({"status": "error", "error": f"{type(exc).__name__}: {exc}"}), 500
     finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
+        if work_dir is not None:
+            shutil.rmtree(work_dir, ignore_errors=True)
 
 
 @app.route("/api/mesh/split", methods=["POST"])
@@ -1599,13 +1620,77 @@ async def split_mesh_components():
         kept = [c for c in comps if len(c.faces) >= min_faces]
         return len(comps), kept
 
-    total_found, components = await asyncio.to_thread(_do_split)
-    if len(components) <= 1:
+    def _try_brep_split():
+        occ_shape = _part_occ_shapes.get(part_id)
+        if occ_shape is None:
+            return None
+        try:
+            from OCP.TopExp import TopExp_Explorer
+            from OCP.TopAbs import TopAbs_SOLID
+            from OCP.BRepMesh import BRepMesh_IncrementalMesh
+            from OCP.BRep import BRep_Tool
+            from OCP.TopLoc import TopLoc_Location
+            from OCP.TopAbs import TopAbs_FACE
+            from OCP.TopoDS import TopoDS
+        except Exception:
+            return None
+        solids = []
+        exp = TopExp_Explorer(occ_shape, TopAbs_SOLID)
+        while exp.More():
+            solids.append(exp.Current())
+            exp.Next()
+        if len(solids) <= 1:
+            return None
+        extracted = []
+        for s_idx, solid in enumerate(solids, start=1):
+            BRepMesh_IncrementalMesh(solid, 0.5, False, 0.5, True)
+            s_verts = []
+            s_faces = []
+            v_off = 0
+            fexp = TopExp_Explorer(solid, TopAbs_FACE)
+            while fexp.More():
+                face = TopoDS.Face_s(fexp.Current())
+                loc = TopLoc_Location()
+                tri = BRep_Tool.Triangulation_s(face, loc)
+                if tri is not None and tri.NbTriangles() > 0:
+                    trsf = loc.Transformation()
+                    n_nodes = tri.NbNodes()
+                    for ni in range(1, n_nodes + 1):
+                        pt = tri.Node(ni).Transformed(trsf)
+                        s_verts.append((pt.X(), pt.Y(), pt.Z()))
+                    n_tris = tri.NbTriangles()
+                    for ti in range(1, n_tris + 1):
+                        t = tri.Triangle(ti)
+                        n1, n2, n3 = t.Get()
+                        s_faces.append((v_off + n1 - 1, v_off + n2 - 1, v_off + n3 - 1))
+                    v_off += n_nodes
+                fexp.Next()
+            if len(s_faces) >= min_faces and s_verts:
+                tm_s = trimesh.Trimesh(vertices=np.asarray(s_verts, dtype=np.float64), faces=np.asarray(s_faces, dtype=np.int64), process=True)
+                extracted.append((f"Solid_{s_idx:02d}", tm_s, solid))
+        if len(extracted) <= 1:
+            return None
+        return len(solids), extracted
+
+    brep_res = await asyncio.to_thread(_try_brep_split)
+    breakout_kind = "stl_shell"
+    comp_items = []
+    if brep_res is not None:
+        total_found, brep_extracted = brep_res
+        breakout_kind = "brep_solid"
+        comp_items = brep_extracted
+    else:
+        total_found, components = await asyncio.to_thread(_do_split)
+        comp_items = [(f"part{idx:02d}", comp, None) for idx, comp in enumerate(components, start=1)]
+
+    if len(comp_items) <= 1:
         return jsonify({
             "status": "success",
-            "message": f"'{src_part.name}' is already a single connected mesh ({total_found} component(s), {len(components)} >= {min_faces} faces).",
+            "message": f"'{src_part.name}' is already a single connected solid/mesh ({total_found} shell(s) found).",
             "split_count": 0,
             "total_found": total_found,
+            "original_part_id": part_id,
+            "breakout_kind": breakout_kind,
             "part_ids": [part_id],
             "document": cad_document.to_dict(),
             "parts_geometry": cad_document.get_parts_geometry_manifest(),
@@ -1614,7 +1699,8 @@ async def split_mesh_components():
     _push_document_undo()
     created_ids = []
     base_name = src_part.name or "Mesh"
-    for idx, comp in enumerate(components, start=1):
+    src_fmt = str((src_part.params or {}).get("source_format") or ("brep" if breakout_kind == "brep_solid" else "stl"))
+    for idx, (label, comp, occ_solid) in enumerate(comp_items, start=1):
         comp_pos = np.ascontiguousarray(comp.vertices, dtype=np.float32)
         comp_norm = np.ascontiguousarray(comp.vertex_normals, dtype=np.float32)
         comp_uv = np.zeros((len(comp_pos), 2), dtype=np.float32)
@@ -1622,26 +1708,52 @@ async def split_mesh_components():
         comp_idx = np.ascontiguousarray(comp.faces.reshape(-1), dtype=np.uint32)
         b_min = comp_pos.min(axis=0)
         b_max = comp_pos.max(axis=0)
-        extents = tuple(float(x) for x in (b_max - b_min))
+        extents = tuple(float(max(x, 0.01)) for x in (b_max - b_min))
+        try:
+            vol_cm3 = abs(float(comp.volume)) / 1000.0 if comp.is_watertight else 0.0
+        except Exception:
+            vol_cm3 = 0.0
+        try:
+            area_cm2 = float(comp.area) / 100.0
+        except Exception:
+            area_cm2 = 0.0
         new_part = cad_document.add_part(
-            name=f"{base_name}_part{idx:02d}",
+            name=f"{base_name}_{label}",
             dimensions_mm=extents,
-            part_type="imported",
-            custom_vbo=interleaved,
-            custom_ibo=comp_idx,
+            volume_cm3=vol_cm3,
+            surface_area_cm2=area_cm2,
+            mesh_type="imported_mesh",
+            params={
+                "imported_mesh": True,
+                "parent_part_id": part_id,
+                "parent_part_name": base_name,
+                "component_index": idx,
+                "breakout_kind": breakout_kind,
+                "source_format": src_fmt,
+                "bbox_min": [float(v) for v in b_min],
+                "bbox_max": [float(v) for v in b_max],
+            },
+            position_mm=[0.0, 0.0, 0.0],
         )
+        new_part.mesh_vertices = interleaved
+        new_part.mesh_indices = comp_idx
+        if occ_solid is not None:
+            _part_occ_shapes[new_part.part_id] = occ_solid
         created_ids.append(new_part.part_id)
 
     if hide_original:
         src_part.visible = False
 
-    await _broadcast_document_state()
+    combined_vertices, combined_indices = cad_document.get_combined_geometry()
+    await stream_server.broadcast_geometry(combined_vertices, combined_indices)
+    kind_label = "B-Rep solid(s)" if breakout_kind == "brep_solid" else "unfused mesh shell(s)"
     return jsonify({
         "status": "success",
-        "message": f"Split '{base_name}' into {len(created_ids)} separate components ({total_found} total shells found).",
+        "message": f"Broke out '{base_name}' into {len(created_ids)} {kind_label} ({total_found} total found).",
         "split_count": len(created_ids),
         "total_found": total_found,
         "original_part_id": part_id,
+        "breakout_kind": breakout_kind,
         "part_ids": created_ids,
         "document": cad_document.to_dict(),
         "parts_geometry": cad_document.get_parts_geometry_manifest(),
