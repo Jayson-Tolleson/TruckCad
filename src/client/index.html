@@ -336,6 +336,30 @@
         <option value="in">Inches (in)</option>
       </select>
     </div>
+    <div class="form-row" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-panel); flex-direction: column; align-items: stretch; gap: 8px;">
+      <label style="font-weight: 600;">Viewport Background</label>
+      <div style="display: flex; gap: 14px; align-items: center; font-size: 11px;">
+        <label style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer;">
+          <input type="checkbox" id="pref-bg-white"> White
+        </label>
+        <label style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer;">
+          <input type="checkbox" id="pref-bg-black"> Black
+        </label>
+        <button type="button" id="pref-bg-reset" style="margin-left: auto; background: var(--bg-button); color: var(--text-main); border: 1px solid var(--border-panel); border-radius: 4px; padding: 3px 7px; font-size: 10px; cursor: pointer;">Theme default</button>
+      </div>
+      <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+        <span style="font-size: 10px; color: var(--text-muted); margin-right: 2px;">Pastel:</span>
+        <button type="button" class="pref-pastel-swatch" data-color="#dbeafe" title="Pastel Sky" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#dbeafe;cursor:pointer;"></button>
+        <button type="button" class="pref-pastel-swatch" data-color="#dcfce7" title="Pastel Mint" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#dcfce7;cursor:pointer;"></button>
+        <button type="button" class="pref-pastel-swatch" data-color="#f3e8ff" title="Pastel Lavender" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#f3e8ff;cursor:pointer;"></button>
+        <button type="button" class="pref-pastel-swatch" data-color="#ffedd5" title="Pastel Peach" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#ffedd5;cursor:pointer;"></button>
+        <button type="button" class="pref-pastel-swatch" data-color="#fef9c3" title="Pastel Butter" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#fef9c3;cursor:pointer;"></button>
+        <button type="button" class="pref-pastel-swatch" data-color="#e0f2fe" title="Pastel Ice" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#e0f2fe;cursor:pointer;"></button>
+        <button type="button" class="pref-pastel-swatch" data-color="#fce7f3" title="Pastel Rose" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#fce7f3;cursor:pointer;"></button>
+        <button type="button" class="pref-pastel-swatch" data-color="#e2e8f0" title="Pastel Slate" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#e2e8f0;cursor:pointer;"></button>
+        <input type="color" id="pref-bg-picker" value="#dbeafe" title="Custom background color" style="width:26px;height:22px;padding:0;border:1px solid var(--border-panel);border-radius:4px;background:transparent;cursor:pointer;margin-left:auto;">
+      </div>
+    </div>
     <div class="action-button-row" style="margin-top: 12px;">
       <button class="btn-action-commit" id="modal-save-btn">Apply & Close</button>
     </div>
@@ -374,6 +398,53 @@
     const modalClose = document.getElementById('modal-close-btn');
     const modalSave = document.getElementById('modal-save-btn');
     const modalThemeSelect = document.getElementById('modal-theme-select');
+    const prefBgWhite = document.getElementById('pref-bg-white');
+    const prefBgBlack = document.getElementById('pref-bg-black');
+    const prefBgPicker = document.getElementById('pref-bg-picker');
+    const prefBgReset = document.getElementById('pref-bg-reset');
+    const VP_BG_STORAGE_KEY = 'gp3d_viewport_bg';
+    const DEFAULT_CLEAR_RGB = [0.05, 0.07, 0.10];
+    let viewportClearRGB = [...DEFAULT_CLEAR_RGB];
+    let viewportBgHex = null;
+
+    function hexToRgbNorm(hex) {
+      const clean = String(hex || '').replace('#', '').trim();
+      if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+      return [
+        parseInt(clean.slice(0, 2), 16) / 255,
+        parseInt(clean.slice(2, 4), 16) / 255,
+        parseInt(clean.slice(4, 6), 16) / 255,
+      ];
+    }
+
+    function applyViewportBackground(hex, persist = true) {
+      const container = document.getElementById('viewport-container');
+      const norm = hex ? hexToRgbNorm(hex) : null;
+      if (norm) {
+        viewportBgHex = hex.toLowerCase();
+        viewportClearRGB = norm;
+        if (container) container.style.background = viewportBgHex;
+        if (prefBgPicker) prefBgPicker.value = viewportBgHex;
+        if (prefBgWhite) prefBgWhite.checked = (viewportBgHex === '#ffffff');
+        if (prefBgBlack) prefBgBlack.checked = (viewportBgHex === '#000000');
+        if (persist) try { localStorage.setItem(VP_BG_STORAGE_KEY, viewportBgHex); } catch (_) {}
+      } else {
+        viewportBgHex = null;
+        viewportClearRGB = [...DEFAULT_CLEAR_RGB];
+        if (container) container.style.background = '';
+        if (prefBgWhite) prefBgWhite.checked = false;
+        if (prefBgBlack) prefBgBlack.checked = false;
+        if (persist) try { localStorage.removeItem(VP_BG_STORAGE_KEY); } catch (_) {}
+      }
+      document.querySelectorAll('.pref-pastel-swatch').forEach((btn) => {
+        btn.style.outline = (viewportBgHex && btn.dataset.color.toLowerCase() === viewportBgHex) ? '2px solid var(--accent-color)' : 'none';
+      });
+    }
+
+    try {
+      const savedBg = localStorage.getItem(VP_BG_STORAGE_KEY);
+      if (savedBg) applyViewportBackground(savedBg, false);
+    } catch (_) {}
 
     // Subpath resolution
     const basePath = window.location.pathname.endsWith('/') 
@@ -1739,6 +1810,19 @@
     });
 
     // Preferences Modal Events
+    if (prefBgWhite) prefBgWhite.onchange = () => {
+      if (prefBgWhite.checked) applyViewportBackground('#ffffff');
+      else if (viewportBgHex === '#ffffff') applyViewportBackground(null);
+    };
+    if (prefBgBlack) prefBgBlack.onchange = () => {
+      if (prefBgBlack.checked) applyViewportBackground('#000000');
+      else if (viewportBgHex === '#000000') applyViewportBackground(null);
+    };
+    if (prefBgPicker) prefBgPicker.oninput = () => applyViewportBackground(prefBgPicker.value);
+    if (prefBgReset) prefBgReset.onclick = () => applyViewportBackground(null);
+    document.querySelectorAll('.pref-pastel-swatch').forEach((btn) => {
+      btn.addEventListener('click', () => applyViewportBackground(btn.dataset.color));
+    });
     modalClose.onclick = () => prefModal.classList.remove('active');
     modalSave.onclick = () => {
       toolbarUI.setTheme(modalThemeSelect.value);
@@ -1810,7 +1894,7 @@
         lastTime = time;
       }
 
-      gl.clearColor(0.05, 0.07, 0.10, 1.0);
+      gl.clearColor(viewportClearRGB[0], viewportClearRGB[1], viewportClearRGB[2], 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
       let totalRenderedVerts = 0;

@@ -19,7 +19,9 @@ class TruckCADManagerTests(unittest.TestCase):
 
     def test_project_has_seven_vehicle_categories(self):
         manifest = self.project["project"]
-        self.assertEqual(len(manifest["categories"]), 7)
+        self.assertEqual(len(manifest["categories"]), 9)
+        self.assertEqual(manifest["categories"][0], "Full_Assembly")
+        self.assertIn("Electrical", manifest["categories"])
         self.assertIn("Drivetrain", manifest["categories"])
         self.assertEqual(self.project["part_count"], 0)
 

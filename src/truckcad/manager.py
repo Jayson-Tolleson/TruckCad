@@ -15,12 +15,14 @@ from typing import Any, Dict, Iterable, Optional
 PROJECT_FORMAT = "truckcad"
 SCHEMA_VERSION = 1
 CATEGORIES = {
+    "Full_Assembly": {"label": "Full Assembly", "prefix": "ASM"},
     "Tires_Wheels": {"label": "Tires & Wheels", "prefix": "TW"},
     "Suspension": {"label": "Suspension", "prefix": "SUS"},
     "Drivetrain": {"label": "Drivetrain", "prefix": "DRV"},
     "Chassis": {"label": "Chassis", "prefix": "CHS"},
     "Body": {"label": "Body", "prefix": "BDY"},
     "Motor_System": {"label": "Motor System", "prefix": "MTR"},
+    "Electrical": {"label": "Electrical", "prefix": "ELC"},
     "Interior": {"label": "Interior", "prefix": "INT"},
 }
 SUPPORTED_SOURCE_EXTENSIONS = {
@@ -71,7 +73,8 @@ def new_manifest(name: str) -> Dict[str, Any]:
         "categories": list(CATEGORIES.keys()),
         "parts": [],
         "assemblies": [
-            {"assembly_id": "VEHICLE-ROOT", "name": "Complete Truck", "category": "Vehicle", "children": ["Tires_Wheels", "Suspension", "Drivetrain", "Chassis", "Body", "Motor_System", "Interior"]},
+            {"assembly_id": "VEHICLE-ROOT", "name": "Complete Truck", "category": "Vehicle", "children": ["Full_Assembly", "Tires_Wheels", "Suspension", "Drivetrain", "Chassis", "Body", "Motor_System", "Electrical", "Interior"]},
+            {"assembly_id": "Full_Assembly", "name": "Full Assembly", "category": "Full_Assembly", "children": []},
             {"assembly_id": "Tires_Wheels", "name": "Tires & Wheels", "category": "Tires_Wheels", "children": []},
             {"assembly_id": "Suspension", "name": "Suspension", "category": "Suspension", "children": []},
             {"assembly_id": "Drivetrain", "name": "Drivetrain", "category": "Drivetrain", "children": ["HM290", "NP205"]},
@@ -80,6 +83,7 @@ def new_manifest(name: str) -> Dict[str, Any]:
             {"assembly_id": "Chassis", "name": "Chassis", "category": "Chassis", "children": []},
             {"assembly_id": "Body", "name": "Body", "category": "Body", "children": []},
             {"assembly_id": "Motor_System", "name": "Motor System", "category": "Motor_System", "children": []},
+            {"assembly_id": "Electrical", "name": "Electrical", "category": "Electrical", "children": []},
             {"assembly_id": "Interior", "name": "Interior", "category": "Interior", "children": []}
         ],
         "builds": [],
@@ -419,6 +423,70 @@ class TruckCADManager:
                 _json_write(self._project_dir(pid) / "manifest.json", manifest)
                 return part
         raise TruckCADError(f"Part not found: {part_id}")
+
+
+    def delete_part(self, part_id: str, project_id: Optional[str] = None) -> Dict[str, Any]:
+        """Remove a part record from manifest, unlink from assemblies, and delete project-local files."""
+        pid = project_id or self.active_project_id()
+        if not pid:
+            raise TruckCADError("No active TruckCAD project")
+        manifest = self._load_manifest(pid)
+        base = self._project_dir(pid)
+        target = None
+        remaining = []
+        for part in manifest.get("parts", []):
+            if part.get("part_id") == part_id and target is None:
+                target = part
+            else:
+                remaining.append(part)
+        if target is None:
+            raise TruckCADError(f"Part not found: {part_id}")
+
+        # Collect candidate files strictly inside the project directory.
+        rel_paths = []
+        if target.get("source_file"):
+            rel_paths.append(target["source_file"])
+        for gen in target.get("generated_files") or []:
+            if isinstance(gen, dict):
+                if gen.get("file"):
+                    rel_paths.append(gen["file"])
+                if gen.get("report"):
+                    rel_paths.append(gen["report"])
+        for rev in target.get("revisions") or []:
+            if isinstance(rev, dict):
+                if rev.get("file"):
+                    rel_paths.append(rev["file"])
+                if rev.get("report"):
+                    rel_paths.append(rev["report"])
+        rel_paths.append(f"reports/inspection/{part_id}_inspection.json")
+
+        removed_files = []
+        seen = set()
+        for rel_str in rel_paths:
+            if not rel_str or rel_str in seen:
+                continue
+            seen.add(rel_str)
+            try:
+                rel = PurePosixPath(str(rel_str))
+                if rel.is_absolute() or ".." in rel.parts:
+                    continue
+                path = (base / Path(*rel.parts)).resolve()
+                if base in path.parents and path.is_file():
+                    path.unlink()
+                    removed_files.append(rel_str)
+            except OSError:
+                continue
+
+        # Remove part_id from assembly children lists.
+        for asm in manifest.get("assemblies") or []:
+            children = asm.get("children")
+            if isinstance(children, list) and part_id in children:
+                asm["children"] = [c for c in children if c != part_id]
+
+        manifest["parts"] = remaining
+        manifest["modified_at"] = utc_now()
+        _json_write(base / "manifest.json", manifest)
+        return {"deleted_part": target, "removed_files": removed_files}
 
     def source_path(self, part_id: str, project_id: Optional[str] = None) -> Path:
         pid = project_id or self.active_project_id()

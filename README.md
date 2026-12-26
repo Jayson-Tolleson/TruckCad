@@ -10,7 +10,7 @@ Run as `jayson_tolleson` (or the normal owner of the application). **Do not run 
 ```bash
 unzip TruckCad.zip
 cd TruckCad
-./install.sh
+bash scripts/install.sh
 ```
 
 The default destination is exactly `~/GeoParametric3D`, preserving the folder name expected by the existing `geoparametric3d.service` and Nginx reverse-proxy configuration.
