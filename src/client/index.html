@@ -1764,6 +1764,38 @@
             }
           });
         }
+        else if (cmd === 'SKETCH_NEW') {
+          if (data === null || !data || typeof data.center_x === 'undefined') {
+            actionPane.mountToolForm({
+              ...tool,
+              label: 'New Sketch Plane',
+              category: 'Draft Tools',
+              tooltip: 'Set center point and angle to show the ghost sketch plane, then draw Line / Rect / Circle. Each shape saves as its own part ready to Extrude.',
+              schema: [
+                { key: 'plane_name', label: 'Base Plane', type: 'select', options: ['XY', 'XZ', 'YZ'], default: 'XY' },
+                { key: 'center_x', label: 'Center X (mm)', type: 'number', default: 0, step: 10 },
+                { key: 'center_y', label: 'Center Y (mm)', type: 'number', default: 0, step: 10 },
+                { key: 'center_z', label: 'Center Z (mm)', type: 'number', default: 0, step: 10 },
+                { key: 'angle_deg', label: 'Plane Angle (°)', type: 'number', default: 0, step: 5 },
+              ]
+            });
+            return;
+          }
+          const st = window.__gp3dSketchState || (window.__gp3dSketchState = { active: false, tool: 'circle', pending: [], entities: [] });
+          st.plane = {
+            name: data.plane_name || 'XY',
+            center: [Number(data.center_x || 0), Number(data.center_y || 0), Number(data.center_z || 0)],
+            angle_deg: Number(data.angle_deg || 0),
+          };
+          st.active = true;
+          const skBanner = document.getElementById('gp3d-sketch-banner');
+          const skOverlay = document.getElementById('gp3d-sketch-overlay');
+          const skStatus = document.getElementById('gp3d-sketch-status');
+          if (skBanner) skBanner.style.display = 'flex';
+          if (skOverlay) skOverlay.style.display = 'block';
+          if (skStatus) skStatus.textContent = `Ghost Plane ${st.plane.name} (${st.plane.angle_deg}°) active — pick Line / Rect / Circle to draw`;
+          actionPane.showStatus(tool, `Ghost plane ${st.plane.name} (${st.plane.angle_deg}°) established at [${st.plane.center.join(', ')}] mm. Pick any sketch tool to draw; press Enter to save each shape separately.`, 'success');
+        }
         else if (cmd.startsWith('SKETCH_')) {
           const skBanner = document.getElementById('gp3d-sketch-banner');
           const skStatus = document.getElementById('gp3d-sketch-status');
@@ -1782,6 +1814,32 @@
             skOverlay.height = window.innerHeight;
             const ctx = skOverlay.getContext('2d');
             ctx.clearRect(0, 0, skOverlay.width, skOverlay.height);
+            // Draw ghost sketch plane grid & center crosshair
+            const pl = st.plane || { name: 'XY', center: [0, 0, 0], angle_deg: 0, size_mm: 240 };
+            const gx = skOverlay.width * 0.5;
+            const gy = skOverlay.height * 0.5;
+            const half = Math.min(skOverlay.width, skOverlay.height) * 0.28;
+            ctx.save();
+            ctx.translate(gx, gy);
+            ctx.rotate((Number(pl.angle_deg || 0) * Math.PI) / 180);
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+            ctx.setLineDash([6, 4]);
+            ctx.lineWidth = 1.5;
+            ctx.fillRect(-half, -half, half * 2, half * 2);
+            ctx.strokeRect(-half, -half, half * 2, half * 2);
+            ctx.setLineDash([]);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+            ctx.lineWidth = 1;
+            const step = half / 4;
+            for (let k = -3; k <= 3; k++) {
+              ctx.beginPath(); ctx.moveTo(k * step, -half); ctx.lineTo(k * step, half); ctx.stroke();
+              ctx.beginPath(); ctx.moveTo(-half, k * step); ctx.lineTo(half, k * step); ctx.stroke();
+            }
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = '600 11px ui-monospace, monospace';
+            ctx.fillText(`GHOST PLANE: ${pl.name} (${Number(pl.angle_deg || 0).toFixed(0)}°) · Center [${(pl.center || [0,0,0]).join(', ')}] mm`, -half + 8, -half + 16);
+            ctx.restore();
             ctx.strokeStyle = '#38bdf8';
             ctx.fillStyle = 'rgba(56,189,248,0.14)';
             ctx.lineWidth = 2;
@@ -1822,6 +1880,8 @@
                 body: JSON.stringify({
                   command: 'SKETCH_COMMIT',
                   params: {
+                    plane: st.plane || { name: 'XY', center: [0, 0, 0], angle_deg: 0 },
+                    sketch_name: (st.plane && st.plane.sketch_name) || `Sketch_${Date.now().toString().slice(-3)}`,
                     entities: st.entities.map((e) => ({
                       kind: e.kind,
                       points: e.screenPts.map(([sx, sy]) => [sx - window.innerWidth * 0.5, window.innerHeight * 0.5 - sy, 0])

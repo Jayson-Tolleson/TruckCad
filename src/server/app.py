@@ -1138,54 +1138,66 @@ async def execute_toolbar_action():
 
     elif command == "SKETCH_COMMIT":
         entities = params.get("entities") or []
-        if not isinstance(entities, list) or len(entities) == 0:
-            return jsonify({"status": "error", "error": "Sketch has no draft entities to commit."}), 400
+        plane = params.get("plane") or {}
+        center = plane.get("center") or [0.0, 0.0, 0.0]
+        plane_name = str(plane.get("name") or "XY")
+        angle_deg = float(plane.get("angle_deg", 0.0))
+        sketch_label = str(params.get("sketch_name") or f"Sketch_{cad_document._part_counter + 1}")
+        if not entities:
+            return jsonify({"status": "error", "error": "No sketch entities to save."}), 400
         _push_document_undo()
-        sketch_idx = sum(1 for p in cad_document.parts.values() if p.mesh_type == "sketch") + 1
-        sketch_name = str(params.get("name") or f"Sketch_{sketch_idx:02d}")
-        xs, ys, zs = [], [], []
-        for ent in entities:
-            for pt in (ent.get("points") or []):
-                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
-                    xs.append(float(pt[0]))
-                    ys.append(float(pt[1]))
-                    zs.append(float(pt[2]) if len(pt) >= 3 else 0.0)
-        if xs:
-            w = max(1.0, max(xs) - min(xs))
-            h = max(1.0, max(ys) - min(ys))
-            d = max(1.0, (max(zs) - min(zs)) if zs else 1.0)
-            cx = (min(xs) + max(xs)) * 0.5
-            cy = (min(ys) + max(ys)) * 0.5
-            cz = (min(zs) + max(zs)) * 0.5 if zs else 0.0
-        else:
-            w, h, d, cx, cy, cz = 100.0, 100.0, 1.0, 0.0, 0.0, 0.0
-        # Build thin ribbon/quad geometry so sketch renders visibly in 3D viewport
-        sk_part = cad_document.add_part(
-            name=sketch_name,
-            dimensions_mm=(w, h, max(d, 0.5)),
-            volume_cm3=0.0,
-            surface_area_cm2=(w * h) / 100.0,
-            mesh_type="sketch",
-            params={
-                "is_sketch": True,
-                "draft_entities": entities,
-                "opacity": 0.45,
-                "color_hex": "#38bdf8",
-            },
-            position_mm=[cx, cy, cz],
-        )
-        from src.core.document import FeatureNode
-        for idx, ent in enumerate(entities, start=1):
-            etype = str(ent.get("kind") or "line").capitalize()
-            sk_part.feature_dag.add_feature(FeatureNode(
-                feature_id=f"{sk_part.part_id}_draft_{idx:02d}",
-                name=f"{etype}_{idx:02d}",
-                feature_type=f"DRAFT_{etype.upper()}",
-                parameters={"kind": etype.lower(), "points": ent.get("points") or [], "index": idx},
-            ))
-        v, idx_buf = cad_document.get_combined_geometry()
-        await stream_server.broadcast_geometry(v, idx_buf)
-        return jsonify(_document_response(part_id=sk_part.part_id, message=f"Saved {sketch_name} with {len(entities)} draft object(s)."))
+        created_ids = []
+        for ei, ent in enumerate(entities, start=1):
+            kind = str(ent.get("kind") or "line").lower()
+            pts = ent.get("points") or [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]]
+            p0 = pts[0] if len(pts) > 0 else [0.0, 0.0, 0.0]
+            p1 = pts[1] if len(pts) > 1 else [p0[0] + 100.0, p0[1], p0[2]]
+            dx = float(p1[0]) - float(p0[0])
+            dy = float(p1[1]) - float(p0[1])
+            dz = float(p1[2]) - float(p0[2])
+            span = max(8.0, math.sqrt(dx * dx + dy * dy + dz * dz))
+            cx = float(center[0]) + (float(p0[0]) + float(p1[0])) * 0.5
+            cy = float(center[1]) + (float(p0[1]) + float(p1[1])) * 0.5
+            cz = float(center[2]) + (float(p0[2]) + float(p1[2])) * 0.5
+            if kind == "circle":
+                rad = max(5.0, span)
+                mesh_type = "cylinder"
+                dims = (rad * 2.0, 2.0, rad * 2.0)
+                mparams = {"radius_mm": rad, "height_mm": 2.0, "sketch_profile": True, "sketch_parent": sketch_label, "plane": plane_name, "color_hex": "#38bdf8", "opacity": 0.65}
+            elif kind == "rectangle":
+                rw = max(8.0, abs(dx))
+                rh = max(8.0, abs(dy))
+                mesh_type = "box"
+                dims = (rw, 2.0, rh)
+                mparams = {"width_mm": rw, "height_mm": 2.0, "depth_mm": rh, "sketch_profile": True, "sketch_parent": sketch_label, "plane": plane_name, "color_hex": "#38bdf8", "opacity": 0.65}
+            else:
+                mesh_type = "box"
+                dims = (max(8.0, span), 2.5, 4.0)
+                mparams = {"width_mm": dims[0], "height_mm": dims[1], "depth_mm": dims[2], "sketch_profile": True, "sketch_parent": sketch_label, "plane": plane_name, "color_hex": "#7dd3fc", "opacity": 0.85}
+            np_part = cad_document.add_part(
+                name=f"{sketch_label}_{kind.capitalize()}_{ei}",
+                dimensions_mm=dims,
+                volume_cm3=(dims[0] * dims[1] * dims[2]) / 1000.0,
+                surface_area_cm2=(dims[0] * dims[2]) / 100.0,
+                mesh_type=mesh_type,
+                params=mparams,
+                position_mm=[cx, cy, cz],
+            )
+            if plane_name.upper() == "XZ":
+                np_part.rotation_deg = [90.0 + angle_deg, 0.0, 0.0]
+            elif plane_name.upper() == "YZ":
+                np_part.rotation_deg = [0.0, 0.0, 90.0 + angle_deg]
+            else:
+                np_part.rotation_deg = [0.0, angle_deg, 0.0]
+            created_ids.append(np_part.part_id)
+        cad_document.mutate_sequence()
+        v, idx_arr = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_arr)
+        return jsonify(_document_response(
+            part_id=created_ids[-1],
+            created_part_ids=created_ids,
+            message=f"Saved {len(created_ids)} sketch object(s) under {sketch_label} on {plane_name} plane ({angle_deg:.0f} deg) — select any object to Extrude!",
+        ))
 
     elif command in ("BOOLEAN_UNION", "BOOLEAN_SUBTRACT", "BOOLEAN_INTERSECT", "BOOLEAN_XOR"):
         part_ids = params.get("part_ids") or []

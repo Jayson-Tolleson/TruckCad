@@ -616,7 +616,7 @@ export class TruckCADUI {
         this.setProgress(15);
         this.appendLog(`CadQuery View: loading script for ${partId}…`);
         const data = await this.request(`/parts/${encodeURIComponent(partId)}/cadquery`);
-        const code = data?.script || '';
+        const code = data?.content || data?.script || '';
         const fname = data?.filename || `${partId}.py`;
         if (!code) throw new Error('No generated CadQuery script found for this part.');
         this.setProgress(45);

@@ -915,6 +915,7 @@ def _build_cadquery_script(
     vertex_count: int,
     tri_count: int,
     primitives: list[dict],
+    source_path: str = "",
 ) -> str:
     """Generate an editable CadQuery Python module from mesh bounds & fitted primitives."""
     cx = (bbox_min[0] + bbox_max[0]) * 0.5
@@ -1045,13 +1046,22 @@ def _build_cadquery_script(
         '',
         '',
         'SOURCE_FILE = ' + repr(source_name),
+        'SOURCE_PATH = ' + repr(source_path or source_name),
         'RECONSTRUCT_MODE = "exact_source"  # Options: "exact_source" | "mesh_sew" | "primitives"',
         '',
         '',
         'def load_exact_source(source_path: str | None = None) -> cq.Workplane:',
         '    """Accurately reproduce STEP/IGES/STL geometry without lossy primitive guessing."""',
         '    from pathlib import Path',
-        '    path = Path(source_path or SOURCE_FILE)',
+        '    candidates = [source_path, SOURCE_PATH, SOURCE_FILE]',
+        '    try:',
+        '        here = Path(__file__).resolve().parent',
+        '        candidates += [str(here / SOURCE_FILE), str(here.parent / SOURCE_FILE), str(here.parent.parent / "parts" / SOURCE_FILE)]',
+        '    except Exception:',
+        '        pass',
+        '    path = next((Path(c) for c in candidates if c and Path(c).is_file()), None)',
+        '    if path is None:',
+        '        raise FileNotFoundError(f"Source file not found in candidates: {candidates}")',
         '    ext = path.suffix.lower()',
         '    if ext in (".step", ".stp"):',
         '        # Authoritative exact NURBS/B-Rep import (zero tessellation loss)',
@@ -1174,6 +1184,7 @@ def _run_to_cadquery_job(job_id: str, project_id: str, part_id: str) -> None:
             part_id=part_id,
             part_name=part.get("name") or source.stem,
             source_name=source.name,
+            source_path=str(source.resolve()),
             bbox_min=bbox_min,
             bbox_max=bbox_max,
             extents=extents,
@@ -1235,6 +1246,7 @@ async def get_part_cadquery_script(part_id: str):
             "file": rel,
             "filename": path.name,
             "content": path.read_text(encoding="utf-8"),
+            "script": path.read_text(encoding="utf-8"),
         })
     except TruckCADError as exc:
         return _error(exc, 404)
