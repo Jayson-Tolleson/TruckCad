@@ -29,6 +29,7 @@ from src.importers import ingest_cad_file, get_importer_for_extension
 from src.ui.app_window import AppWindow, ThemeMode, ProjectionMode
 from src.ui.gizmo_sliders import GizmoSliders, GizmoAxis, GizmoMode
 from src.truckcad.routes import register_truckcad_routes
+from src.truckcad.electrical.routes import register_electrical_routes
 from src.core.document import CADDocument, CommandDispatcher, SelectionFilter
 from src.core.sdf import dissolve_coplanar_triangles
 
@@ -60,6 +61,7 @@ app.config["MAX_FORM_MEMORY_SIZE"] = 2 * 1024 * 1024
 # TruckCAD is a native project workspace; its routes and disk-backed project manager
 # are isolated from the active CADDocument and the GeoParametric3D viewport state.
 register_truckcad_routes(app)
+register_electrical_routes(app)
 
 
 # Core Runtime Subsystems
