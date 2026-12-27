@@ -1,9 +1,8 @@
 /**
- * GeoParametric3D Dynamic Contextual Action Pane UI Controller (v1.14).
- * Provides a single unified workflow surface for ALL toolbar button behaviors:
- *   - Typed parameter forms for 'action_pane' tools (category badge, behavior pill, hotkey, tooltip)
- *   - Structured metric/result cards for inspections, CNC G-code, and mesh operations
- *   - Lightweight status banners for 'instant', 'toggle', 'modal', and 'playback' actions
+ * GeoParametric3D Dynamic Action Pane UI Controller.
+ * Generates dynamic parameter dialogue panels for all 80 registered tool commands,
+ * synchronizes two-way numerical inputs with interactive 3D viewport gizmos/construction lines,
+ * and dispatches transactional mutations to the ASGI server.
  */
 
 export class ActionPaneUI {
@@ -14,7 +13,6 @@ export class ActionPaneUI {
     this.onParamChange = () => {};
     this.onExecute = () => {};
     this.onCancel = () => {};
-    this.onRequestOpen = () => {};
   }
 
   onSelectionChanged(selectedEntities) {
@@ -32,77 +30,22 @@ export class ActionPaneUI {
     }
   }
 
-  _escapeHtml(s) {
-    return String(s ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  _buildHeader(tool) {
-    const header = document.createElement('div');
-    header.className = 'action-title';
-    header.style.display = 'flex';
-    header.style.flexDirection = 'column';
-    header.style.gap = '4px';
-
-    const topRow = document.createElement('div');
-    topRow.style.display = 'flex';
-    topRow.style.alignItems = 'center';
-    topRow.style.justifyContent = 'space-between';
-    topRow.style.gap = '6px';
-
-    const titleSpan = document.createElement('span');
-    titleSpan.textContent = `⚙ ${tool.label || tool.name || tool.command}`;
-    titleSpan.style.fontWeight = '600';
-    topRow.appendChild(titleSpan);
-
-    const badgeRow = document.createElement('div');
-    badgeRow.style.display = 'flex';
-    badgeRow.style.alignItems = 'center';
-    badgeRow.style.gap = '4px';
-
-    if (tool.category) {
-      const catBadge = document.createElement('span');
-      catBadge.textContent = tool.category;
-      catBadge.style.cssText = 'font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(56,189,248,0.16);color:#7dd3fc;border:1px solid rgba(56,189,248,0.3);';
-      badgeRow.appendChild(catBadge);
-    }
-
-    if (tool.hotkey) {
-      const hkBadge = document.createElement('span');
-      hkBadge.textContent = tool.hotkey;
-      hkBadge.style.cssText = 'font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(255,255,255,0.08);color:var(--text-muted);font-family:ui-monospace,monospace;';
-      badgeRow.appendChild(hkBadge);
-    }
-
-    topRow.appendChild(badgeRow);
-    header.appendChild(topRow);
-
-    if (tool.tooltip) {
-      const tip = document.createElement('div');
-      tip.textContent = tool.tooltip;
-      tip.style.cssText = 'font-size:10px;color:var(--text-muted);line-height:1.35;font-weight:400;';
-      header.appendChild(tip);
-    }
-
-    return header;
-  }
-
   mountToolForm(tool, initialParams = {}) {
     this.activeTool = tool;
     this.activeParams = { ...initialParams };
-    this.onRequestOpen(tool);
     if (!this.container) return;
     this.container.innerHTML = '';
 
     const form = document.createElement('div');
     form.className = 'action-form';
-    form.appendChild(this._buildHeader(tool));
 
-    const schema = (tool.schema && tool.schema.length > 0)
-      ? tool.schema
+    const header = document.createElement('div');
+    header.className = 'action-title';
+    header.innerHTML = `<span>⚙ ${tool.label || tool.name || tool.command}</span>`;
+    form.appendChild(header);
+
+    const schema = tool.schema && tool.schema.length > 0 
+      ? tool.schema 
       : this.getSchemaForTool(tool.command || tool.id);
 
     if (schema.length === 0) {
@@ -110,7 +53,7 @@ export class ActionPaneUI {
       note.className = 'form-row';
       note.style.justifyContent = 'center';
       note.style.color = 'var(--text-muted)';
-      note.textContent = 'Ready to execute on the active part.';
+      note.textContent = 'Instant single-shot operation';
       form.appendChild(note);
     } else {
       schema.forEach((field) => {
@@ -128,7 +71,13 @@ export class ActionPaneUI {
         if (field.type === 'select' && Array.isArray(field.options)) {
           input = document.createElement('select');
           input.id = `input-${field.key}`;
-          input.style.cssText = 'background:var(--bg-button);border:1px solid var(--border-panel);color:var(--text-main);border-radius:3px;padding:2px 4px;font-size:11px;width:130px;';
+          input.style.background = 'var(--bg-button)';
+          input.style.border = '1px solid var(--border-panel)';
+          input.style.color = 'var(--text-main)';
+          input.style.borderRadius = '3px';
+          input.style.padding = '2px 4px';
+          input.style.fontSize = '11px';
+          input.style.width = '120px';
 
           field.options.forEach((opt) => {
             const optEl = document.createElement('option');
@@ -154,7 +103,10 @@ export class ActionPaneUI {
           });
         } else if (field.type === 'range') {
           const wrap = document.createElement('div');
-          wrap.style.cssText = 'display:flex;align-items:center;gap:6px;width:140px;';
+          wrap.style.display = 'flex';
+          wrap.style.alignItems = 'center';
+          wrap.style.gap = '6px';
+          wrap.style.width = '140px';
           const slider = document.createElement('input');
           slider.type = 'range';
           slider.id = `input-${field.key}`;
@@ -162,10 +114,15 @@ export class ActionPaneUI {
           slider.max = field.max !== undefined ? String(field.max) : '1';
           slider.step = field.step !== undefined ? String(field.step) : '0.05';
           slider.value = String(currentVal);
-          slider.style.cssText = 'flex:1;cursor:pointer;';
+          slider.style.flex = '1';
+          slider.style.cursor = 'pointer';
           const valBadge = document.createElement('span');
           valBadge.id = `val-${field.key}`;
-          valBadge.style.cssText = 'font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;min-width:38px;text-align:right;color:var(--accent-color);';
+          valBadge.style.fontSize = '10px';
+          valBadge.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+          valBadge.style.minWidth = '38px';
+          valBadge.style.textAlign = 'right';
+          valBadge.style.color = 'var(--accent-color)';
           const fmtVal = (v) => {
             const num = Number(v);
             if (!Number.isFinite(num)) return String(v);
@@ -190,7 +147,12 @@ export class ActionPaneUI {
           input.type = 'color';
           input.id = `input-${field.key}`;
           input.value = /^#[0-9a-fA-F]{6}$/.test(String(currentVal)) ? String(currentVal) : '#4a7ab0';
-          input.style.cssText = 'width:48px;height:22px;padding:0;border:1px solid var(--border-panel);border-radius:3px;cursor:pointer;';
+          input.style.width = '48px';
+          input.style.height = '22px';
+          input.style.padding = '0';
+          input.style.border = '1px solid var(--border-panel)';
+          input.style.borderRadius = '3px';
+          input.style.cursor = 'pointer';
           input.addEventListener('input', (e) => {
             this.activeParams[field.key] = e.target.value;
             this.onParamChange(field.key, e.target.value, this.activeParams);
@@ -214,10 +176,7 @@ export class ActionPaneUI {
       });
     }
 
-    const resultSlot = document.createElement('div');
-    resultSlot.id = 'action-pane-result-slot';
-    form.appendChild(resultSlot);
-
+    // Action buttons (Commit / Cancel)
     const btnRow = document.createElement('div');
     btnRow.className = 'action-button-row';
 
@@ -241,75 +200,6 @@ export class ActionPaneUI {
     btnRow.appendChild(cancelBtn);
     form.appendChild(btnRow);
     this.container.appendChild(form);
-  }
-
-  showStatus(toolOrTitle, message, level = 'info') {
-    if (!this.container) return;
-    const isErr = level === 'error';
-    const isOk = level === 'success';
-    const borderCol = isErr ? 'rgba(239,68,68,0.45)' : (isOk ? 'rgba(16,185,129,0.45)' : 'rgba(56,189,248,0.35)');
-    const bgCol = isErr ? 'rgba(239,68,68,0.10)' : (isOk ? 'rgba(16,185,129,0.10)' : 'rgba(56,189,248,0.08)');
-    const title = typeof toolOrTitle === 'string' ? toolOrTitle : (toolOrTitle?.label || toolOrTitle?.command || 'Action');
-    const slot = this.container.querySelector('#action-pane-result-slot');
-    const html = `<div style="margin-top:6px;padding:7px 9px;border-radius:5px;border:1px solid ${borderCol};background:${bgCol};font-size:11px;line-height:1.4;">
-      <strong style="display:block;margin-bottom:2px;">${this._escapeHtml(title)}</strong>
-      <span style="color:var(--text-main);opacity:0.92;">${this._escapeHtml(message)}</span>
-    </div>`;
-    if (slot) {
-      slot.innerHTML = html;
-    } else if (!this.activeTool) {
-      this.container.innerHTML = `<div class="action-form">${html}</div>`;
-    }
-  }
-
-  showResult({ title, message, metrics = null, codeText = null, downloadName = null }) {
-    if (!this.container) return;
-    this.onRequestOpen(this.activeTool);
-    let rowsHtml = '';
-    if (metrics && typeof metrics === 'object') {
-      rowsHtml = '<div style="display:grid;grid-template-columns:1fr auto;gap:4px 10px;margin-top:6px;font-size:11px;">' +
-        Object.entries(metrics).map(([k, v]) =>
-          `<span style="color:var(--text-muted);">${this._escapeHtml(k)}</span><span style="font-family:ui-monospace,monospace;text-align:right;color:var(--accent-color);">${this._escapeHtml(v)}</span>`
-        ).join('') +
-        '</div>';
-    }
-    let codeHtml = '';
-    if (codeText) {
-      codeHtml = `<pre style="margin-top:6px;max-height:150px;overflow:auto;padding:6px;border-radius:4px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.08);font-size:10px;font-family:ui-monospace,monospace;white-space:pre;">${this._escapeHtml(codeText)}</pre>`;
-    }
-    const card = document.createElement('div');
-    card.style.cssText = 'margin-top:6px;padding:8px 10px;border-radius:5px;border:1px solid rgba(16,185,129,0.4);background:rgba(16,185,129,0.08);font-size:11px;';
-    card.innerHTML = `<strong style="display:block;color:#6ee7b7;margin-bottom:2px;">${this._escapeHtml(title || 'Result')}</strong>` +
-      (message ? `<div style="line-height:1.35;">${this._escapeHtml(message)}</div>` : '') +
-      rowsHtml + codeHtml;
-
-    if (codeText && downloadName) {
-      const dlBtn = document.createElement('button');
-      dlBtn.textContent = `Download ${downloadName}`;
-      dlBtn.className = 'btn-action-commit';
-      dlBtn.style.marginTop = '6px';
-      dlBtn.onclick = () => {
-        const blob = new Blob([codeText], { type: 'text/plain;charset=utf-8' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = downloadName;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-      };
-      card.appendChild(dlBtn);
-    }
-
-    const slot = this.container.querySelector('#action-pane-result-slot');
-    if (slot) {
-      slot.innerHTML = '';
-      slot.appendChild(card);
-    } else {
-      this.container.innerHTML = '';
-      const wrap = document.createElement('div');
-      wrap.className = 'action-form';
-      wrap.appendChild(card);
-      this.container.appendChild(wrap);
-    }
   }
 
   unmount() {
@@ -403,7 +293,9 @@ export class ActionPaneUI {
           { key: 'depth_mm', label: 'Depth (mm)', type: 'number', default: 30.0, step: 5.0 },
         ];
       default:
-        return [];
+        return [
+          { key: 'value', label: 'Parameter Value', type: 'number', default: 10.0, step: 1.0 }
+        ];
     }
   }
 }

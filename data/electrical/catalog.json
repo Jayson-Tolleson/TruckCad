@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "domains": ["automotive", "ev", "residential", "industrial", "renewable_energy", "power_electronics", "general"],
+  "wire_families": ["TXL", "GXL", "SXL", "GPT", "THHN", "MTW", "PV_WIRE", "SHIELDED", "battery_cable", "coaxial", "twisted_pair", "CAN", "LIN", "Ethernet"],
+  "connectors": ["Deutsch DT", "Deutsch DTM", "Deutsch DTP", "Weather-Pack", "Metri-Pack", "Aptiv/Delphi", "Molex", "TE Connectivity", "ring terminal", "spade terminal", "busbar lug", "IEC", "NEMA", "MC4"],
+  "protection": ["blade fuse", "maxi fuse", "MIDI fuse", "MEGA fuse", "ANL fuse", "thermal breaker", "magnetic breaker", "RCD/GFCI", "RCBO", "fusible link", "HV pyrofuse"],
+  "battery_formats": ["prismatic", "pouch", "cylindrical", "lead_acid", "AGM", "gel", "sodium_ion", "solid_state_placeholder"],
+  "battery_chemistries": ["LFP", "NMC", "NCA", "LTO", "lead_acid", "sodium_ion"],
+  "battery_subsystems": ["cell", "module", "pack", "busbar", "cell_monitor", "BMS", "precharge", "main_contactor", "HVIL", "service_disconnect", "isolation_monitor", "cooling_plate", "thermal_sensor"],
+  "notes": ["Catalog values are generic templates, not manufacturer approvals.", "Use manufacturer datasheets and applicable codes for final sizing and safety validation."]
+}

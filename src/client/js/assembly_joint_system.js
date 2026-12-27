@@ -34,7 +34,6 @@ const ALLOWED_COMMAND_PREFIXES = [
   'SELECTION_FILTER_',
   'ASSEMBLY_',
   'JOINT_',
-  'ANIMATION_',
 ];
 
 const ALLOWED_EXACT_COMMANDS = new Set([
@@ -51,7 +50,6 @@ const ALLOWED_CATEGORIES = new Set([
   'View',
   'Selection',
   'Assembly',
-  'Animation',
   'Appearance',
 ]);
 

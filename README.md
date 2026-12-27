@@ -63,3 +63,51 @@ Use the `GeoParametric3D_pre_TruckCAD_YYYYMMDD_HHMMSS.tar.gz` archive printed by
 ## Baseline note
 
 The platform source in this distribution is the uploaded `GeoParametric3D_v19.zip` snapshot. It should not be represented as a specific Git commit such as `v19 b4`; that exact commit/archive was not part of the supplied source package. The installer preserves the normal `GeoParametric3D` directory and existing service identity.
+
+## Breadboard and PCB Workbench V1
+
+The Electrical toolbar now includes graphical Breadboard and PCB workspaces,
+with a connected-net digital demonstration, local generic footprints, basic
+manual routing, Gerber import preview, and starter RS-274X/Excellon export.
+See [docs/EWORKBENCH_BREADBOARD_PCB_V1.md](docs/EWORKBENCH_BREADBOARD_PCB_V1.md)
+for capability boundaries and verification commands.
+
+## TruckCAD E-Workbench — general electrical engineering foundation
+
+The supplied source now includes an initial general-purpose electrical subsystem:
+
+- Electrical toolbar and contextual action-pane modes for sources, wiring, grounds, parts catalog, multimeter, EV battery packs and DC analysis.
+- Project-scoped electrical model saved at `electrical/electrical_model.json` inside the active `.truckcad` project. If no TruckCAD project is active, the standalone session is saved under `instance/electrical_workbench.json`.
+- Electrical nodes, component records, wires, circuit IDs and generic wire resistance estimates.
+- Linear resistive DC nodal solver using the existing NumPy runtime.
+- Simulation-only multimeter interface with DC voltage measurement. Unsupported AC/current/ohms/continuity/frequency/PWM measurements explicitly report unavailable instead of inventing readings.
+- Generic LFP, NMC, NCA and LTO prismatic-cell pack calculations, including series/parallel counts, voltage envelope, Ah, nominal kWh, estimated internal resistance and BMS/HVIL state placeholders.
+- CadQuery envelope generator for generic prismatic cells/modules at `src/truckcad/electrical/battery_geometry.py`, with a worker-environment script at `scripts/build_prismatic_module.py`.
+- Extensible catalog records and schematic symbol definitions under `data/electrical/`.
+
+### API
+
+- `GET /api/electrical/catalog`
+- `GET /api/electrical/model`
+- `POST /api/electrical/domain`
+- `POST /api/electrical/reset`
+- `POST /api/electrical/nodes`
+- `POST /api/electrical/components`
+- `POST /api/electrical/wires`
+- `POST /api/electrical/battery-packs`
+- `POST /api/electrical/battery-packs/<pack_id>/bms`
+- `POST /api/electrical/analyze/dc`
+- `POST /api/electrical/measure`
+
+### Current solver boundaries
+
+This is an initial engineering foundation, not a complete certified electrical simulator. The active solver is linear DC nodal analysis for idealized sources with series resistance and passive resistive branches. AC/three-phase, switching transients, nonlinear semiconductor models, PWM, CAN/J1939 traffic, thermal coupling, battery electrochemistry/aging, fault propagation, insulation coordination, arc-flash, and standards compliance are not implemented by this first increment. The UI exposes the broader catalog and identifies unavailable measurement modes honestly.
+
+Prismatic cell dimensions and chemistry defaults are generic placeholders. Replace them with exact manufacturer datasheets before using pack geometry or calculations for design decisions. The battery model does not validate cell venting, propagation barriers, cooling, crash loads, fuse/contactor interrupt ratings, HV interlock design, isolation, creepage/clearance, or regulatory requirements. BMS contactors default open. No live hardware measurement or control is performed.
+
+### Tests
+
+```bash
+python -m unittest discover -s tests -v
+node --check src/client/js/electrical_workbench.js
+```

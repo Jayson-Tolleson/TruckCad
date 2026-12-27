@@ -591,16 +591,14 @@ export class TruckCADUI {
         const data = await this.request(`/parts/${encodeURIComponent(partId)}/to-cadquery`, { method: 'POST' });
         this._pollJob(data.job_id, `CadQuery Recompute (${partId})`);
       } else if (action === 'cat-cadquery-all') {
-        const list = this._partsForActiveCategory(this.project?.parts || []);
+        const list = this.activeParts ? this.activeParts() : (this.project?.parts || []);
         const total = list.length;
         if (!total) return;
-        this.setProgress(5);
-        this.appendLog(`Batch CadQuery Recompute: 0/${total}`);
+        this.setProgress('Batch CadQuery Recompute', `0 / ${total}`, 0, false);
         let ok = 0;
         for (let i = 0; i < total; i++) {
           const p = list[i];
-          this.setProgress(Math.round(((i + 0.5) / total) * 100));
-          this.appendLog(`Batch CadQuery Recompute: ${i + 1}/${total} ${p.name}`);
+          this.setProgress('Batch CadQuery Recompute', `${i + 1}/${total}: ${p.name}`, Math.round((i / total) * 100), false);
           try {
             await this.request(`/parts/${encodeURIComponent(p.part_id)}/to-cadquery`, { method: 'POST' });
             ok++;
@@ -609,19 +607,16 @@ export class TruckCADUI {
           }
         }
         await this.refresh();
-        this.setProgress(100);
-        this.appendLog(`Batch CadQuery Recompute complete: ${ok}/${total} scripts generated`);
+        this.setProgress('Batch CadQuery Recompute complete', `${ok}/${total} scripts generated`, 100, true);
       } else if (action === 'run-cadquery-view') {
-        const partId = button.dataset.part;
-        this.setProgress(15);
-        this.appendLog(`CadQuery View: loading script for ${partId}…`);
+        const partId = btn.dataset.part;
+        this.setProgress('CadQuery View', `Loading script for ${partId}…`, 15, false);
         const data = await this.request(`/parts/${encodeURIComponent(partId)}/cadquery`);
-        const code = data?.content || data?.script || '';
+        const code = data?.script || '';
         const fname = data?.filename || `${partId}.py`;
         if (!code) throw new Error('No generated CadQuery script found for this part.');
-        this.setProgress(45);
-        this.appendLog(`CadQuery View: executing ${fname} in .venv…`);
-        const base = this.basePath || window.GP3D_BASE_PATH || '';
+        this.setProgress('CadQuery View', `Executing ${fname} in .venv…`, 45, false);
+        const base = (this.options?.basePath || window.GP3D_BASE_PATH || '');
         const resp = await fetch(`${base}/api/script/run`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -634,8 +629,7 @@ export class TruckCADUI {
           throw new Error((payload && payload.error) ? payload.error : `HTTP ${resp.status}: ${raw.slice(0, 300)}`);
         }
         window.dispatchEvent(new CustomEvent('gp3d:document-imported', { detail: payload }));
-        this.setProgress(100);
-        this.appendLog(`CadQuery View loaded: ${payload.output_file || fname} (${payload.vertex_count || 0} verts)`);
+        this.setProgress('CadQuery View loaded', `${payload.output_file || fname} (${payload.vertex_count || 0} verts)`, 100, true);
         if (typeof this.close === 'function') this.close();
       } else if (action === 'view-cadquery') {
         const partId = button.dataset.part;

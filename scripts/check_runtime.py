@@ -20,6 +20,10 @@ if missing:
     raise SystemExit(2)
 
 from src.server.app import app  # noqa: E402
-print(f"\nOK  Quart application imported; {len(list(app.url_map.iter_rules()))} HTTP/WebSocket routes registered.")
+rules = {rule.rule for rule in app.url_map.iter_rules()}
+print(f"\nOK  Quart application imported; {len(rules)} HTTP/WebSocket routes registered.")
+if "/api/electrical/model" not in rules or "/api/electrical/analyze/dc" not in rules:
+    raise SystemExit("E-Workbench API routes were not registered")
 print("OK  TruckCAD web routes imported.")
+print("OK  E-Workbench electrical API routes imported.")
 print("INFO CadQuery is isolated in the dedicated geometry-worker interpreter.")

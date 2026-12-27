@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "truckcad-electrical-part-record-v1",
+  "title": "TruckCAD Electrical Part Record",
+  "type": "object",
+  "required": ["part_id", "category", "name", "electrical", "provenance"],
+  "properties": {
+    "part_id": {"type":"string"},
+    "manufacturer": {"type":["string","null"]},
+    "manufacturer_part_number": {"type":["string","null"]},
+    "category": {"type":"string"},
+    "name": {"type":"string"},
+    "datasheet_uri": {"type":["string","null"],"format":"uri"},
+    "symbol_id": {"type":["string","null"]},
+    "cad_model": {"type":["string","null"]},
+    "pins": {"type":"array","items":{"type":"object","required":["number","name","direction"],"properties":{"number":{"type":"string"},"name":{"type":"string"},"direction":{"enum":["input","output","bidirectional","passive","power"]},"rating_v":{"type":["number","null"]},"rating_a":{"type":["number","null"]}}}},
+    "electrical": {"type":"object"},
+    "mechanical": {"type":"object"},
+    "provenance": {"type":"object","required":["source_type"],"properties":{"source_type":{"enum":["manufacturer_datasheet","manufacturer_catalog","user_defined","generic_template"]},"verified_at":{"type":["string","null"]},"notes":{"type":"string"}}}
+  }
+}
