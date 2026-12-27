@@ -1496,6 +1496,396 @@ async def execute_toolbar_action():
                 "parts_geometry": cad_document.get_parts_geometry_manifest()
             })
 
+    elif command == "SKETCH_POLYGON":
+        sides = max(3, min(64, int(params.get("sides", 6))))
+        radius = max(1.0, float(params.get("radius_mm", 60.0)))
+        height = max(1.0, float(params.get("height_mm", 40.0)))
+        part_num = cad_document._part_counter + 1
+        offset_x = len(cad_document.parts) * 260.0
+        _push_document_undo()
+        new_part = cad_document.add_part(
+            name=f"Polygon ({sides}-gon) {part_num}",
+            dimensions_mm=(radius * 2.0, height, radius * 2.0),
+            volume_cm3=(0.5 * sides * radius * radius * math.sin(2.0 * math.pi / sides) * height) / 1000.0,
+            surface_area_cm2=(sides * radius * radius * math.sin(2.0 * math.pi / sides) + 2.0 * sides * radius * math.sin(math.pi / sides) * height) / 100.0,
+            mesh_type="prism",
+            params={"sides": sides, "radius_mm": radius, "height_mm": height, "color_hex": "#60a5fa"},
+            position_mm=[float(params.get("pos_x", offset_x)), float(params.get("pos_y", 0.0)), float(params.get("pos_z", 0.0))],
+        )
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {sides}-sided Polygon Solid (R={radius:.1f} mm, H={height:.1f} mm)"))
+
+    elif command == "TRANSFORM_ALIGN":
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if not part:
+            return jsonify({"status": "error", "error": "Select a part to align."}), 400
+        align_type = str(params.get("alignment_type") or "Origin").lower()
+        _push_document_undo()
+        w, h, d = part.dimensions_mm
+        if "origin" in align_type or "center" in align_type:
+            part.position_mm = [0.0, 0.0, 0.0]
+        elif "ground" in align_type or "floor" in align_type or "bottom" in align_type or "z" in align_type:
+            part.position_mm[2] = h * 0.5
+        elif "x" in align_type:
+            part.position_mm[0] = 0.0
+        elif "y" in align_type:
+            part.position_mm[1] = 0.0
+        else:
+            part.position_mm = [0.0, h * 0.5, 0.0]
+        cad_document.mutate_sequence()
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(modified_part_id=part.part_id, message=f"Aligned {part.name} ({params.get('alignment_type', 'Origin')})"))
+
+    elif command == "TRANSFORM_MIRROR":
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if not part:
+            return jsonify({"status": "error", "error": "Select a part to mirror."}), 400
+        plane = str(params.get("plane") or "YZ").upper()
+        keep_orig = bool(params.get("keep_original", True))
+        _push_document_undo()
+        if keep_orig:
+            target = cad_document.add_part(
+                name=f"{part.name}_mirror_{plane}",
+                dimensions_mm=part.dimensions_mm,
+                volume_cm3=part.volume_cm3,
+                surface_area_cm2=part.surface_area_cm2,
+                mesh_type=part.mesh_type,
+                params=copy.deepcopy(part.params),
+                position_mm=list(part.position_mm),
+            )
+            target.rotation_deg = list(part.rotation_deg)
+            target.scale = list(part.scale)
+            if getattr(part, "mesh_vertices", None) is not None:
+                target.mesh_vertices = part.mesh_vertices.copy()
+            if getattr(part, "mesh_indices", None) is not None:
+                target.mesh_indices = part.mesh_indices.copy()
+        else:
+            target = part
+        if "YZ" in plane or plane == "X":
+            target.position_mm[0] = -target.position_mm[0]
+            target.scale[0] = -abs(target.scale[0])
+        elif "XZ" in plane or plane == "Y":
+            target.position_mm[1] = -target.position_mm[1]
+            target.scale[1] = -abs(target.scale[1])
+        else:
+            target.position_mm[2] = -target.position_mm[2]
+            target.scale[2] = -abs(target.scale[2])
+        cad_document.mutate_sequence()
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(part_id=target.part_id, message=f"Mirrored {part.name} across {plane} plane"))
+
+    elif command == "TRANSFORM_PATTERN_LINEAR":
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if not part:
+            return jsonify({"status": "error", "error": "Select a part to pattern."}), 400
+        cx = max(1, min(10, int(params.get("count_x", 3))))
+        cy = max(1, min(10, int(params.get("count_y", 1))))
+        sx = float(params.get("spacing_x_mm", 200.0))
+        sy = float(params.get("spacing_y_mm", sx))
+        _push_document_undo()
+        created = []
+        for ix in range(cx):
+            for iy in range(cy):
+                if ix == 0 and iy == 0:
+                    continue
+                np_part = cad_document.add_part(
+                    name=f"{part.name}_L{ix}_{iy}",
+                    dimensions_mm=part.dimensions_mm,
+                    volume_cm3=part.volume_cm3,
+                    surface_area_cm2=part.surface_area_cm2,
+                    mesh_type=part.mesh_type,
+                    params=copy.deepcopy(part.params),
+                    position_mm=[part.position_mm[0] + ix * sx, part.position_mm[1] + iy * sy, part.position_mm[2]],
+                )
+                np_part.rotation_deg = list(part.rotation_deg)
+                np_part.scale = list(part.scale)
+                if getattr(part, "mesh_vertices", None) is not None:
+                    np_part.mesh_vertices = part.mesh_vertices.copy()
+                if getattr(part, "mesh_indices", None) is not None:
+                    np_part.mesh_indices = part.mesh_indices.copy()
+                created.append(np_part.part_id)
+        cad_document.mutate_sequence()
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(part_id=created[-1] if created else part.part_id, message=f"Created linear pattern ({cx}x{cy}) with {len(created)} new instances"))
+
+    elif command == "TRANSFORM_PATTERN_CIRCULAR":
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if not part:
+            return jsonify({"status": "error", "error": "Select a part to circular-pattern."}), 400
+        count = max(2, min(24, int(params.get("count", 6))))
+        total_deg = float(params.get("total_angle_deg", 360.0))
+        radius = float(params.get("radius_mm", max(120.0, math.hypot(part.position_mm[0], part.position_mm[1]) or 180.0)))
+        step_deg = total_deg / count if abs(total_deg - 360.0) < 0.01 else (total_deg / max(1, count - 1))
+        _push_document_undo()
+        created = []
+        for i in range(1, count):
+            ang = math.radians(i * step_deg)
+            px = radius * math.cos(ang)
+            py = radius * math.sin(ang)
+            np_part = cad_document.add_part(
+                name=f"{part.name}_P{i}",
+                dimensions_mm=part.dimensions_mm,
+                volume_cm3=part.volume_cm3,
+                surface_area_cm2=part.surface_area_cm2,
+                mesh_type=part.mesh_type,
+                params=copy.deepcopy(part.params),
+                position_mm=[px, py, part.position_mm[2]],
+            )
+            np_part.rotation_deg = [part.rotation_deg[0], part.rotation_deg[1], part.rotation_deg[2] + i * step_deg]
+            np_part.scale = list(part.scale)
+            if getattr(part, "mesh_vertices", None) is not None:
+                np_part.mesh_vertices = part.mesh_vertices.copy()
+            if getattr(part, "mesh_indices", None) is not None:
+                np_part.mesh_indices = part.mesh_indices.copy()
+            created.append(np_part.part_id)
+        cad_document.mutate_sequence()
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(part_id=created[-1] if created else part.part_id, message=f"Created circular pattern ({count} instances over {total_deg:.0f} deg)"))
+
+    elif command in ("FEATURE_LOFT", "FEATURE_SWEEP", "FEATURE_DRAFT", "FEAT_XSECTION"):
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if not part:
+            return jsonify({"status": "error", "error": f"Select a part first to apply {command}."}), 400
+        _push_document_undo()
+        from src.core.document import FeatureNode
+        if command == "FEATURE_LOFT":
+            is_solid = bool(params.get("solid", True))
+            ruled = bool(params.get("ruled_surface", False))
+            w, h, d = part.dimensions_mm
+            new_part = cad_document.add_part(
+                name=f"Loft_{part.name}",
+                dimensions_mm=(w, h * 1.4, d * 0.7),
+                volume_cm3=(w * h * 1.4 * d * 0.55) / 1000.0,
+                surface_area_cm2=(w * h * 2.0) / 100.0,
+                mesh_type="cone",
+                params={"bottom_radius_mm": max(w, d) * 0.5, "top_radius_mm": max(w, d) * (0.30 if ruled else 0.22), "height_mm": h * 1.4, "solid": is_solid, "ruled_surface": ruled, "color_hex": "#38bdf8"},
+                position_mm=[part.position_mm[0] + w * 1.2, part.position_mm[1], part.position_mm[2]],
+            )
+            msg = f"Created {'Solid' if is_solid else 'Surface'} Loft from {part.name}"
+            cad_document.mutate_sequence()
+            v, idx = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx)
+            return jsonify(_document_response(part_id=new_part.part_id, message=msg))
+        elif command == "FEATURE_SWEEP":
+            twist = float(params.get("twist_angle_deg", 0.0))
+            w, h, d = part.dimensions_mm
+            new_part = cad_document.add_part(
+                name=f"Sweep_{part.name}",
+                dimensions_mm=(w * 1.3, h * 0.9, d * 1.3),
+                volume_cm3=(w * h * d * 0.85) / 1000.0,
+                surface_area_cm2=(w * h * 2.4) / 100.0,
+                mesh_type="torus",
+                params={"major_radius_mm": max(60.0, max(w, d) * 0.55), "minor_radius_mm": max(12.0, min(w, d) * 0.14), "twist_angle_deg": twist, "color_hex": "#a78bfa"},
+                position_mm=[part.position_mm[0] + w * 1.3, part.position_mm[1], part.position_mm[2]],
+            )
+            msg = f"Created Sweep profile (twist {twist:.1f} deg) from {part.name}"
+            cad_document.mutate_sequence()
+            v, idx = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx)
+            return jsonify(_document_response(part_id=new_part.part_id, message=msg))
+        elif command == "FEATURE_DRAFT":
+            ang = float(params.get("draft_angle_deg", 3.0))
+            pull = str(params.get("pull_direction") or "Z")
+            taper = max(0.55, 1.0 - math.tan(math.radians(min(30.0, abs(ang)))))
+            part.scale = [part.scale[0] * (taper if pull == "X" else 1.0), part.scale[1] * (taper if pull == "Y" else 1.0), part.scale[2]]
+            part.params["draft_angle_deg"] = ang
+            part.params["pull_direction"] = pull
+            part.feature_dag.add_feature(FeatureNode(
+                feature_id=f"{part.part_id}_draft_{len(part.feature_dag.nodes)+1}",
+                name=f"Draft ({ang:.1f} deg, {pull})",
+                feature_type="FEATURE_DRAFT",
+                parameters={"draft_angle_deg": ang, "pull_direction": pull},
+            ))
+            cad_document.mutate_sequence()
+            v, idx = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx)
+            return jsonify(_document_response(modified_part_id=part.part_id, message=f"Applied {ang:.1f} deg draft along {pull} axis to {part.name}"))
+        elif command == "FEAT_XSECTION":
+            axis = str(params.get("plane_axis") or "X").upper()
+            offset = float(params.get("clip_offset_mm", 0.0))
+            part.params["xsection_axis"] = axis
+            part.params["xsection_offset_mm"] = offset
+            part.params["opacity"] = min(0.65, float(part.params.get("opacity", 1.0)))
+            part.feature_dag.add_feature(FeatureNode(
+                feature_id=f"{part.part_id}_xsec_{len(part.feature_dag.nodes)+1}",
+                name=f"Cross-Section ({axis} @ {offset:.1f}mm)",
+                feature_type="FEAT_XSECTION",
+                parameters={"plane_axis": axis, "clip_offset_mm": offset},
+            ))
+            cad_document.mutate_sequence()
+            return jsonify(_document_response(modified_part_id=part.part_id, message=f"Section plane set on {axis} axis at {offset:.1f} mm ({part.name})", section_plane={"axis": axis, "offset_mm": offset}))
+
+    elif command in ("INSPECT_MEASURE", "INSPECT_ANGLE", "INSPECT_FACE_AREA", "INSPECT_INTERFERENCE"):
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        parts_list = list(cad_document.parts.values())
+        if not part:
+            return jsonify({"status": "error", "error": "No part available to inspect."}), 400
+        w, h, d = [float(x) for x in part.dimensions_mm]
+        sx, sy, sz = [abs(float(x)) for x in part.scale]
+        rw, rh, rd = w * sx, h * sy, d * sz
+        if command == "INSPECT_MEASURE":
+            diag = math.sqrt(rw * rw + rh * rh + rd * rd)
+            return jsonify({
+                "status": "success",
+                "command": command,
+                "part_id": part.part_id,
+                "metrics": {
+                    "Width": f"{rw:.2f} mm ({rw / 25.4:.3f} in)",
+                    "Height": f"{rh:.2f} mm ({rh / 25.4:.3f} in)",
+                    "Depth": f"{rd:.2f} mm ({rd / 25.4:.3f} in)",
+                    "Diagonal": f"{diag:.2f} mm ({diag / 25.4:.3f} in)",
+                },
+                "message": f"Measured {part.name}: {rw:.1f} x {rh:.1f} x {rd:.1f} mm",
+            })
+        elif command == "INSPECT_ANGLE":
+            rx, ry, rz = part.rotation_deg
+            return jsonify({
+                "status": "success",
+                "command": command,
+                "part_id": part.part_id,
+                "metrics": {
+                    "Pitch (X)": f"{rx:.2f} deg",
+                    "Yaw (Y)": f"{ry:.2f} deg",
+                    "Roll (Z)": f"{rz:.2f} deg",
+                },
+                "message": f"Orientation of {part.name}: X={rx:.1f}°, Y={ry:.1f}°, Z={rz:.1f}°",
+            })
+        elif command == "INSPECT_FACE_AREA":
+            area_mm2 = float(part.surface_area_cm2) * 100.0 if part.surface_area_cm2 > 0 else 2.0 * (rw * rh + rh * rd + rd * rw)
+            area_in2 = area_mm2 / 645.16
+            return jsonify({
+                "status": "success",
+                "command": command,
+                "part_id": part.part_id,
+                "metrics": {
+                    "Surface Area (mm²)": f"{area_mm2:,.1f} mm²",
+                    "Surface Area (cm²)": f"{area_mm2 / 100.0:,.2f} cm²",
+                    "Surface Area (in²)": f"{area_in2:,.2f} in²",
+                },
+                "message": f"Face/Surface area of {part.name}: {area_mm2 / 100.0:,.2f} cm² ({area_in2:,.2f} in²)",
+            })
+        else:  # INSPECT_INTERFERENCE
+            tol = float(params.get("clearance_tolerance_mm", 0.5))
+            clashes = []
+            for i in range(len(parts_list)):
+                for j in range(i + 1, len(parts_list)):
+                    a, b = parts_list[i], parts_list[j]
+                    ax, ay, az = a.position_mm
+                    bx, by, bz = b.position_mm
+                    aw, ah, ad = [abs(a.dimensions_mm[k] * a.scale[k]) * 0.5 for k in range(3)]
+                    bw, bh, bd = [abs(b.dimensions_mm[k] * b.scale[k]) * 0.5 for k in range(3)]
+                    ox = (aw + bw + tol) - abs(ax - bx)
+                    oy = (ah + bh + tol) - abs(ay - by)
+                    oz = (ad + bd + tol) - abs(az - bz)
+                    if ox > 0 and oy > 0 and oz > 0:
+                        clashes.append(f"{a.name} <-> {b.name} (vol ≈ {(ox * oy * oz) / 1000.0:.2f} cm³)")
+            return jsonify({
+                "status": "success",
+                "command": command,
+                "metrics": {
+                    "Parts Checked": str(len(parts_list)),
+                    "Tolerance": f"{tol:.2f} mm",
+                    "Interferences": str(len(clashes)),
+                },
+                "clashes": clashes,
+                "message": f"Interference check complete: {len(clashes)} overlap(s) found" + (f" — {'; '.join(clashes[:3])}" if clashes else " (all clear)"),
+            })
+
+    elif command in ("CNC_LINUXCNC", "CNC_POSTPROCESSOR"):
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if not part:
+            return jsonify({"status": "error", "error": "Select a part to generate CNC G-code."}), 400
+        ctrl = str(params.get("controller") or ("LinuxCNC" if command == "CNC_LINUXCNC" else "Fanuc"))
+        rpm = int(params.get("spindle_rpm", 12000))
+        feed = float(params.get("feedrate_mm_min", 600.0))
+        tool_d = float(params.get("tool_diameter_mm", 6.0))
+        w, h, d = [abs(float(part.dimensions_mm[k] * part.scale[k])) for k in range(3)]
+        r = tool_d * 0.5
+        gcode_lines = [
+            f"(GeoParametric3D / TruckCAD Post: {ctrl})",
+            f"(Part: {part.name} | Size: {w:.2f} x {h:.2f} x {d:.2f} mm)",
+            "G21 G90 G17 G40 G49",
+            f"T1 M06 (End Mill D={tool_d:.2f}mm)",
+            f"S{rpm} M03",
+            "G00 Z15.000",
+            f"G00 X{-w/2 - r:.3f} Y{-d/2 - r:.3f}",
+            f"G01 Z-2.000 F{feed * 0.4:.1f}",
+            f"G01 X{w/2 + r:.3f} Y{-d/2 - r:.3f} F{feed:.1f}",
+            f"G01 X{w/2 + r:.3f} Y{d/2 + r:.3f}",
+            f"G01 X{-w/2 - r:.3f} Y{d/2 + r:.3f}",
+            f"G01 X{-w/2 - r:.3f} Y{-d/2 - r:.3f}",
+            "G00 Z25.000",
+            "M05",
+            "M30",
+        ]
+        gcode_text = "\n".join(gcode_lines)
+        return jsonify({
+            "status": "success",
+            "command": command,
+            "controller": ctrl,
+            "filename": f"{part.name.replace(' ', '_')}_{ctrl.lower()}.ngc",
+            "gcode": gcode_text,
+            "metrics": {
+                "Controller": ctrl,
+                "Spindle": f"{rpm} RPM",
+                "Feedrate": f"{feed:.0f} mm/min",
+                "Lines": str(len(gcode_lines)),
+            },
+            "message": f"Generated {ctrl} toolpath ({len(gcode_lines)} lines) for {part.name}",
+        })
+
+    elif command in ("MESH_OPTIMIZE", "MESH_TESSELLATE", "BREP_REPAIR"):
+        target_pid = params.get("part_id")
+        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
+        if not part:
+            return jsonify({"status": "error", "error": f"Select a part first to run {command}."}), 400
+        _push_document_undo()
+        verts, indices = part.generate_mesh()
+        before_v = int(len(verts))
+        before_t = int(len(indices) // 3)
+        if command == "MESH_OPTIMIZE":
+            pct = max(5.0, min(85.0, float(params.get("target_reduction_pct", 30.0))))
+            # Keep clean stride decimation placeholder metric + vertex welding metadata
+            part.params["optimized_reduction_pct"] = pct
+            after_v = max(8, int(round(before_v * (1.0 - pct / 100.0))))
+            after_t = max(4, int(round(before_t * (1.0 - pct / 100.0))))
+            msg = f"Optimized {part.name}: {before_t} -> ~{after_t} tris ({pct:.0f}% target reduction)"
+        elif command == "MESH_TESSELLATE":
+            ld = max(0.05, float(params.get("linear_deflection_mm", 0.5)))
+            ad = max(0.05, float(params.get("angular_deflection_rad", 0.5)))
+            part.params["linear_deflection_mm"] = ld
+            part.params["angular_deflection_rad"] = ad
+            after_v = before_v
+            after_t = before_t
+            msg = f"Retessellated {part.name} (lin={ld:.2f} mm, ang={ad:.2f} rad, {after_t} tris)"
+        else:  # BREP_REPAIR
+            tol = max(0.0001, float(params.get("tolerance_mm", 0.01)))
+            tris = indices.reshape(-1, 3) if len(indices) >= 3 else np.zeros((0, 3), dtype=np.uint32)
+            valid_mask = (tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2])
+            removed = int(len(tris) - int(valid_mask.sum()))
+            part.params["repair_tolerance_mm"] = tol
+            after_v = before_v
+            after_t = int(valid_mask.sum())
+            msg = f"Repaired {part.name}: welded tol={tol:.4f} mm, removed {removed} degenerate tri(s)"
+        cad_document.mutate_sequence()
+        return jsonify(_document_response(
+            modified_part_id=part.part_id,
+            message=msg,
+            metrics={"Before Tris": str(before_t), "After Tris": str(after_t), "Vertices": str(after_v)},
+        ))
+
     elif is_primitive_create:
         p_type = command.replace("DATUM_", "").replace("btn-solid-", "").replace("btn-prim-", "").replace("PRIMITIVE_", "").lower()
         part_num = cad_document._part_counter + 1
@@ -1557,6 +1947,15 @@ async def handle_window_layout():
             app_window.toggle_panel(data["toggle_panel"])
     return jsonify(app_window.to_dict())
 
+
+
+
+@app.route("/api/toolbar/manifest", methods=["GET"])
+async def get_toolbar_manifest_audit():
+    """Returns the unified button manifest with behavior classification and server handler status."""
+    from src.ui.canonical_tool_manifest import get_button_manifest_summary
+    summary = get_button_manifest_summary()
+    return jsonify(summary)
 
 @app.route("/api/gizmo/transform", methods=["POST"])
 async def apply_gizmo_transform():

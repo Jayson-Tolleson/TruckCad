@@ -1553,3 +1553,89 @@ class CanonicalToolRegistry:
 
 CANONICAL_TOOL_REGISTRY = CanonicalToolRegistry()
 TOOLBAR_REGISTRY = CANONICAL_TOOL_REGISTRY
+
+# Unified behavior classification for all 100 canonical toolbar buttons
+BUTTON_BEHAVIOR_MAP = {
+    # Modal / file dialogs
+    "FILE_OPEN": "modal",
+    "FILE_IMPORT": "modal",
+    "FILE_SAVE": "modal",
+    "SYSTEM_PREFERENCES": "modal",
+    "SYSTEM_HELP": "modal",
+    "COLLAB_SHARE": "modal",
+    "SCRIPT_RUNNER": "modal",
+    # Instant single-shot actions
+    "FILE_NEW": "instant",
+    "EDIT_UNDO": "instant",
+    "EDIT_REDO": "instant",
+    "VIEW_FIT": "instant",
+    "VIEW_ZOOM_IN": "instant",
+    "VIEW_ZOOM_OUT": "instant",
+    "VIEW_ISOMETRIC": "instant",
+    "VIEW_TOP": "instant",
+    "VIEW_FRONT": "instant",
+    "VIEW_RIGHT": "instant",
+    "SKETCH_NEW": "instant",
+    "SKETCH_TRIM": "instant",
+    "INSPECT_MEASURE": "instant",
+    "INSPECT_ANGLE": "instant",
+    "INSPECT_MASS": "instant",
+    "INSPECT_VOLUME": "instant",
+    "INSPECT_FACE_AREA": "instant",
+    # Toggle / stateful mode buttons
+    "SHADING_FLAT_LINES": "toggle",
+    "SHADING_SMOOTH": "toggle",
+    "SHADING_WIREFRAME": "toggle",
+    "SELECTION_FILTER_PART": "toggle",
+    "SELECTION_FILTER_FACE": "toggle",
+    "SELECTION_FILTER_EDGE": "toggle",
+    "SELECTION_FILTER_VERTEX": "toggle",
+    "SNAP_TOGGLE": "toggle",
+    "ASSEMBLY_OVERLAY_TOGGLE": "toggle",
+    "SKETCH_LINE": "toggle",
+    "SKETCH_RECTANGLE": "toggle",
+    "SKETCH_CIRCLE": "toggle",
+    "SKETCH_ARC": "toggle",
+    "SKETCH_POLYLINE": "toggle",
+    "SKETCH_POLYGON_DRAFT": "toggle",
+    "SKETCH_ELLIPSE": "toggle",
+    # Animation playback controls
+    "ANIMATION_PLAY": "playback",
+    "ANIMATION_PAUSE": "playback",
+    "ANIMATION_STOP": "playback",
+    "ANIMATION_REWIND": "playback",
+    "ANIMATION_EXPORT_VIDEO": "playback",
+}
+
+def _assign_unified_behaviors():
+    for tool in CANONICAL_TOOL_MANIFEST:
+        cmd = tool.get("command", "")
+        if cmd in BUTTON_BEHAVIOR_MAP:
+            tool["behavior"] = BUTTON_BEHAVIOR_MAP[cmd]
+        else:
+            tool["behavior"] = "action_pane"
+
+_assign_unified_behaviors()
+
+def get_button_manifest_summary():
+    counts = {}
+    for t in CANONICAL_TOOL_MANIFEST:
+        b = t.get("behavior", "action_pane")
+        counts[b] = counts.get(b, 0) + 1
+    return {
+        "total": len(CANONICAL_TOOL_MANIFEST),
+        "by_behavior": counts,
+        "tools": [
+            {
+                "id": t["id"],
+                "label": t["label"],
+                "category": t["category"],
+                "command": t["command"],
+                "row": t.get("row", 1),
+                "behavior": t.get("behavior", "action_pane"),
+                "hotkey": t.get("hotkey", ""),
+                "schema_fields": [f.get("key") for f in (t.get("schema") or [])],
+            }
+            for t in CANONICAL_TOOL_MANIFEST
+        ],
+    }

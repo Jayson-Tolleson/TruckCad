@@ -404,7 +404,19 @@
       cursor: pointer; transition: transform 0.14s ease;
     }
     .gp3d-glass-swatch:hover { transform: scale(1.16); border-color: #fff; }
-  </style>
+  
+    /* v1.14 Unified Toolbar Button Behavior States */
+    .tool-btn.active-tool {
+      border-color: var(--accent-color, #38bdf8) !important;
+      background: rgba(56, 189, 248, 0.22) !important;
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45), 0 0 12px rgba(56, 189, 248, 0.22);
+    }
+    .tool-btn.tool-flash {
+      background: rgba(16, 185, 129, 0.30) !important;
+      border-color: rgba(16, 185, 129, 0.7) !important;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+</style>
   <script src="https://unpkg.com/lucide@0.344.0/dist/umd/lucide.js"></script>
 </head>
 <body data-theme="night_standard">
@@ -1146,11 +1158,24 @@
         toolbarUI.executeAction(actionPane.activeTool, merged);
       }
     };
+    function _openRightActionPane() {
+      const rightPanel = document.querySelector('.panel-right, #right-panel, #action-pane-panel');
+      if (rightPanel) {
+        rightPanel.classList.add('is-open', 'pinned', 'glass-open');
+        rightPanel.classList.remove('collapsed', 'is-collapsed');
+      }
+    }
+    actionPane.onRequestOpen = () => _openRightActionPane();
     actionPane.onExecute = (formData) => {
       if (actionPane.activeTool) {
         const cmd = actionPane.activeTool.command || '';
+        const keepResultCmds = new Set([
+          'INSPECT_MEASURE', 'INSPECT_ANGLE', 'INSPECT_FACE_AREA', 'INSPECT_INTERFERENCE',
+          'CNC_LINUXCNC', 'CNC_POSTPROCESSOR', 'MESH_OPTIMIZE', 'MESH_TESSELLATE', 'BREP_REPAIR',
+          'METALLURGY_CASE_HARDEN', 'FEAT_XSECTION', 'FEATURE_DRAFT', 'SKETCH_OFFSET'
+        ]);
         if ((cmd.startsWith('FEATURE_') || cmd.startsWith('BOOLEAN_')) && !activePartId && selectedPartIds.size === 0) {
-          alert('Select a part or sketch in the viewport or Feature History & DAG first.');
+          actionPane.showStatus(actionPane.activeTool, 'Select a part or sketch in the viewport or Feature History & DAG first.', 'error');
           return;
         }
         const merged = { ...formData };
@@ -1158,10 +1183,15 @@
         if (selectedPartIds.size > 0 && !merged.part_ids) merged.part_ids = Array.from(selectedPartIds);
         if (cmd === 'TRANSFORM_MOVE') assemblyOverlay.clearMoveGhost();
         toolbarUI.executeAction(actionPane.activeTool, merged);
-        actionPane.unmount();
+        if (!keepResultCmds.has(cmd)) {
+          toolbarUI.clearActiveTool();
+        }
       }
     };
-    actionPane.onCancel = () => { assemblyOverlay.clearMoveGhost(); };
+    actionPane.onCancel = () => {
+      assemblyOverlay.clearMoveGhost();
+      toolbarUI.clearActiveTool();
+    };
 
     // Input Controller with Hierarchical Raycasting & CSnap
     const mockCamera = { position: { x: 250, y: 250, z: 250, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }, lookAt: () => {} };
@@ -1321,6 +1351,7 @@
 
     // Toolbar UI Controller
     const toolbarUI = new ToolbarUI({
+      onOpenActionPane: () => _openRightActionPane(),
       onActionExecuted: async (tool, data) => {
         const cmd = tool.command || tool.id;
         if (cmd === 'VIEW_ISOMETRIC') inputCtrl.setStandardView('iso');
@@ -1867,6 +1898,23 @@
           }
           if (data && data.document) syncRenderRegistryFromDoc(data.document, data.parts_geometry);
         }
+        else if (cmd === 'INSPECT_MEASURE' || cmd === 'INSPECT_ANGLE' || cmd === 'INSPECT_FACE_AREA') {
+          if (data === null || (typeof data === 'object' && Object.keys(data).length === 0)) {
+            fetch(`${basePath}/api/toolbar/execute`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ button_id: tool.id, command: cmd, params: { part_id: activePartId } })
+            }).then(r => r.json()).then(res => {
+              if (res && res.metrics) {
+                actionPane.showResult({ title: tool.label || cmd, message: res.message, metrics: res.metrics });
+              } else {
+                actionPane.showStatus(tool, (res && res.error) || 'Select a part to inspect.', 'error');
+              }
+            }).catch(err => actionPane.showStatus(tool, String(err.message || err), 'error'));
+          } else if (data && data.metrics) {
+            actionPane.showResult({ title: tool.label || cmd, message: data.message, metrics: data.metrics });
+          }
+        }
         else if (cmd === 'INSPECT_VOLUME' || cmd === 'INSPECT_MASS') {
           const targetIds = selectedPartIds.size > 0 ? Array.from(selectedPartIds) : (activePartId ? [activePartId] : []);
           let totalVol = 0, totalMass = 0;
@@ -1921,6 +1969,53 @@
           }
           hm.hidden = false;
           hm.style.display = 'flex';
+        }
+        else if (cmd === 'SKETCH_TRIM') {
+          if (draftState && draftState.shapes && draftState.shapes.length > 0) {
+            const removed = draftState.shapes.pop();
+            if (typeof redrawOverlay === 'function') redrawOverlay();
+            actionPane.showStatus(tool, `Trimmed last sketch entity (${removed.kind || 'segment'}). ${draftState.shapes.length} remaining.`, 'success');
+          } else {
+            actionPane.showStatus(tool, 'No active sketch entities to trim.', 'info');
+          }
+        }
+        else if (cmd === 'SKETCH_OFFSET') {
+          if (data === null) {
+            actionPane.mountToolForm(tool, { distance_mm: 10, both_sides: false });
+          } else if (draftState && draftState.shapes && draftState.shapes.length > 0) {
+            const dist = Number(data.distance_mm || 10);
+            const both = !!data.both_sides;
+            const last = draftState.shapes[draftState.shapes.length - 1];
+            const copy = JSON.parse(JSON.stringify(last));
+            if (copy.u1 !== undefined) { copy.u1 += dist; copy.u2 += dist; copy.v1 += dist; copy.v2 += dist; }
+            if (copy.r !== undefined) { copy.r = Math.max(1, copy.r + dist); }
+            draftState.shapes.push(copy);
+            if (both) {
+              const copy2 = JSON.parse(JSON.stringify(last));
+              if (copy2.u1 !== undefined) { copy2.u1 -= dist; copy2.u2 -= dist; copy2.v1 -= dist; copy2.v2 -= dist; }
+              if (copy2.r !== undefined) { copy2.r = Math.max(1, copy2.r - dist); }
+              draftState.shapes.push(copy2);
+            }
+            if (typeof redrawOverlay === 'function') redrawOverlay();
+            actionPane.showStatus(tool, `Offset applied (${dist} mm${both ? ', both sides' : ''}).`, 'success');
+          } else {
+            actionPane.showStatus(tool, 'Draw a sketch entity first before applying Offset.', 'info');
+          }
+        }
+        else if (data && data.status === 'error') {
+          actionPane.showStatus(tool, data.error || 'Operation failed.', 'error');
+        }
+        else if (data && (data.metrics || data.gcode)) {
+          actionPane.showResult({
+            title: tool.label || cmd,
+            message: data.message || 'Completed.',
+            metrics: data.metrics || null,
+            codeText: data.gcode || null,
+            downloadName: data.filename || null,
+          });
+        }
+        else if (data && data.message) {
+          actionPane.showStatus(tool, data.message, 'success');
         }
         else {
           actionPane.mountToolForm(tool);
