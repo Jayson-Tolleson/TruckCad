@@ -76,22 +76,52 @@ class ElectricalWorkbenchUI {
 
   _attachToolbar() {
     const ribbon = document.getElementById('top-ribbon');
-    if (!ribbon || ribbon.querySelector('#ew-toolbar-group')) return;
-    const row = ribbon.querySelector('.ribbon-row-1') || ribbon.querySelector('.ribbon-row') || ribbon;
-    const group = document.createElement('div');
-    group.className = 'tool-group'; group.id = 'ew-toolbar-group';
-    const label = document.createElement('span'); label.className = 'group-label'; label.textContent = 'Electrical'; group.appendChild(label);
+    if (!ribbon || ribbon.querySelector('[data-ew-merged="1"]')) return;
+    // Consolidate into the existing canonical Wiring & Electrical group so there is ONE unified Electrical toolbar
+    let group = Array.from(ribbon.querySelectorAll('.tool-group')).find((g) => {
+      const txt = (g.querySelector('.group-label')?.textContent || '').trim().toLowerCase();
+      return txt === 'wiring & electrical' || txt === 'electrical';
+    });
+    if (!group) {
+      const row = ribbon.querySelector('.ribbon-row-3') || ribbon.querySelector('.ribbon-row-1') || ribbon.querySelector('.ribbon-row') || ribbon;
+      group = document.createElement('div');
+      group.className = 'tool-group';
+      const label = document.createElement('span');
+      label.className = 'group-label';
+      label.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Electrical';
+      group.appendChild(label);
+      row.appendChild(group);
+    } else {
+      const label = group.querySelector('.group-label');
+      if (label && /wiring\s*&\s*electrical/i.test(label.textContent || '')) {
+        label.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Electrical';
+      }
+    }
+    group.id = group.id || 'ew-toolbar-group';
+    group.dataset.ewMerged = '1';
+    const hasCanonicalWire = !!group.querySelector('#btn-wire-draw, [data-command="WIRE_CREATE"]');
     const tools = [
-      ['zap','Source','source'],['cable','Wire','wire'],['plug-zap','Ground','ground'],
-      ['circuit-board','Parts','catalog'],['gauge','Multimeter','meter'],['battery-full','EV Pack','battery'],['activity','Analyze','analyze'],
-      ['layout-grid','Breadboard','breadboard'],['circuit-board','PCB','pcb']
+      ['zap','Source','source'],
+      ...(!hasCanonicalWire ? [['cable','Wire','wire']] : []),
+      ['plug-zap','Ground','ground'],
+      ['circuit-board','Parts','catalog'],
+      ['gauge','Multimeter','meter'],
+      ['battery-full','EV Pack','battery'],
+      ['activity','Analyze','analyze'],
+      ['layout-grid','Breadboard','breadboard'],
+      ['cpu','PCB Lab','pcb'],
     ];
     for (const [icon,text,mode] of tools) {
-      const b=document.createElement('button'); b.type='button'; b.className='tool-btn'; b.dataset.ewMode=mode;
+      if (group.querySelector(`[data-ew-mode="${mode}"]`)) continue;
+      const b=document.createElement('button');
+      b.type='button';
+      b.className='tool-btn';
+      b.dataset.ewMode=mode;
+      b.dataset.behavior='modal';
       b.innerHTML=`<i data-lucide="${icon}" class="tool-icon"></i><span class="tool-text">${text}</span>`;
-      b.addEventListener('click',()=>this.open(mode)); group.appendChild(b);
+      b.addEventListener('click',()=>this.open(mode));
+      group.appendChild(b);
     }
-    row.appendChild(group);
     if (window.lucide?.createIcons) window.lucide.createIcons();
   }
 
