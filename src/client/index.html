@@ -260,17 +260,23 @@
       filter: grayscale(1) !important;
       pointer-events: none !important;
     }
+    /* v1.15 Docked Assembly Bar inside Top Ribbon (single unified toolbar) */
     #gp3d-assembly-bar {
-      position: relative; inset: auto; transform: none; z-index: auto;
-      display: none; align-items: center; gap: 4px; padding: 2px 4px;
-      margin-left: 2px; border-radius: 6px; background: rgba(0, 0, 0, 0.15);
-      border: 1px solid var(--border-panel); backdrop-filter: none; box-shadow: none;
-      flex: 0 0 auto; flex-wrap: nowrap; max-width: none; overflow-x: visible;
+      position: static; transform: none; z-index: 1;
+      display: flex; align-items: center; gap: 5px; padding: 3px 10px;
+      width: 100%; box-sizing: border-box;
+      border-radius: 0; background: rgba(15, 23, 42, 0.52);
+      border: none; border-top: 1px solid rgba(148, 163, 184, 0.22);
+      box-shadow: none; flex-wrap: nowrap; overflow-x: auto;
     }
-    #gp3d-assembly-bar .group-label { flex: 0 0 auto; }
     #gp3d-assembly-bar.is-overlay-active {
-      border-color: rgba(56, 189, 248, 0.9);
-      box-shadow: 0 0 18px rgba(56, 189, 248, 0.25), 0 8px 24px rgba(0, 0, 0, 0.5);
+      background: rgba(2, 132, 199, 0.16);
+      border-top-color: rgba(56, 189, 248, 0.85);
+      box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.45);
+    }
+    #gp3d-assembly-bar .gp3d-assy-label {
+      font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--text-muted, #94a3b8); margin-right: 4px; white-space: nowrap;
     }
     #gp3d-assembly-bar button {
       border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(30, 41, 59, 0.9);
@@ -291,7 +297,164 @@
       width: 54px; padding: 3px 4px; border-radius: 4px; font-size: 10px;
       border: 1px solid rgba(148, 163, 184, 0.4); background: #0f172a; color: #e2e8f0;
     }
-  </style>
+
+    /* gp3d-glass-v113: Slide-out locking glass panels (Top Bar, Left DAG, Right Action Pane) */
+    :root {
+      --gp3d-glass-rgb: 12, 18, 28;
+      --gp3d-glass-alpha: 0.72;
+      --gp3d-glass-blur: 18px;
+      --gp3d-glass-border-alpha: 0.28;
+      --gp3d-glass-accent: #38bdf8;
+    }
+    #top-ribbon,
+    #left-drawer,
+    #right-drawer,
+    #telemetry-panel,
+    #preferences-modal {
+      background: linear-gradient(155deg, rgba(var(--gp3d-glass-rgb), calc(var(--gp3d-glass-alpha) + 0.08)), rgba(var(--gp3d-glass-rgb), var(--gp3d-glass-alpha))) !important;
+      backdrop-filter: blur(var(--gp3d-glass-blur)) saturate(145%) !important;
+      -webkit-backdrop-filter: blur(var(--gp3d-glass-blur)) saturate(145%) !important;
+      border-color: rgba(255, 255, 255, var(--gp3d-glass-border-alpha)) !important;
+      box-shadow: 0 12px 38px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+    }
+    #top-ribbon {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease !important;
+    }
+    #left-drawer, #right-drawer {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease !important;
+    }
+    /* Unlocked slide-out states */
+    #top-ribbon.gp3d-unlocked:not(:hover):not(.gp3d-peek) {
+      transform: translateY(calc(-100% + 10px)) !important;
+    }
+    #left-drawer.gp3d-unlocked:not(:hover):not(.gp3d-peek) {
+      transform: translateX(calc(-100% - 8px)) !important;
+    }
+    #right-drawer.gp3d-unlocked:not(:hover):not(.gp3d-peek) {
+      transform: translateX(calc(100% + 8px)) !important;
+    }
+    /* Top-bar slide-out tab + lock button */
+    .gp3d-lock-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 99px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-main);
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .gp3d-lock-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: var(--gp3d-glass-accent);
+    }
+    .gp3d-lock-btn.is-locked {
+      border-color: var(--gp3d-glass-accent);
+      color: var(--gp3d-glass-accent);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.28);
+    }
+    .gp3d-panel-header-flex {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 6px !important;
+    }
+    .gp3d-edge-tab {
+      position: fixed;
+      z-index: 42;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 4px 10px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-main);
+      background: rgba(var(--gp3d-glass-rgb), 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      cursor: pointer;
+      transition: all 0.18s ease;
+      user-select: none;
+    }
+    .gp3d-edge-tab:hover {
+      border-color: var(--gp3d-glass-accent);
+      color: var(--gp3d-glass-accent);
+    }
+    #gp3d-tab-top {
+      top: 0; left: 50%; transform: translateX(-50%);
+      border-top: none; border-radius: 0 0 10px 10px;
+    }
+    #gp3d-tab-left {
+      left: 0; top: 50%; transform: translateY(-50%);
+      writing-mode: vertical-rl; text-orientation: mixed;
+      border-left: none; border-radius: 0 10px 10px 0; padding: 12px 4px;
+    }
+    #gp3d-tab-right {
+      right: 0; top: 50%; transform: translateY(-50%);
+      writing-mode: vertical-rl; text-orientation: mixed;
+      border-right: none; border-radius: 10px 0 0 10px; padding: 12px 4px;
+    }
+    .gp3d-glass-swatch {
+      width: 20px; height: 20px; border-radius: 50%;
+      border: 1.5px solid rgba(255, 255, 255, 0.45);
+      cursor: pointer; transition: transform 0.14s ease;
+    }
+    .gp3d-glass-swatch:hover { transform: scale(1.16); border-color: #fff; }
+  
+    /* v1.14 Unified Toolbar Button Behavior States */
+    .tool-btn.active-tool {
+      border-color: var(--accent-color, #38bdf8) !important;
+      background: rgba(56, 189, 248, 0.22) !important;
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45), 0 0 12px rgba(56, 189, 248, 0.22);
+    }
+    .tool-btn.tool-flash {
+      background: rgba(16, 185, 129, 0.30) !important;
+      border-color: rgba(16, 185, 129, 0.7) !important;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+
+    /* v1.17 Standard Theme Docked Assembly Toolbar Alignment */
+    body[data-theme="night_standard"] #gp3d-assembly-bar,
+    body[data-theme="day_standard"] #gp3d-assembly-bar {
+      order: 99;
+      position: static;
+      width: 100%;
+      margin: 2px 0 0 0;
+      padding: 4px 10px;
+      background: var(--bg-panel);
+      border: none;
+      border-top: 1px solid var(--border-panel);
+      color: var(--text-main);
+    }
+    body[data-theme="day_standard"] #gp3d-assembly-bar button {
+      background: rgba(241, 245, 249, 0.95);
+      border-color: rgba(148, 163, 184, 0.65);
+      color: #0f172a;
+    }
+    body[data-theme="day_standard"] #gp3d-assembly-bar .gp3d-assy-label {
+      color: #475569;
+    }
+    body[data-theme="day_standard"] #gp3d-assembly-bar .j-offset {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: rgba(148, 163, 184, 0.7);
+    }
+    body[data-theme="night_standard"] #gp3d-assembly-bar button {
+      background: rgba(30, 41, 59, 0.9);
+      border-color: rgba(71, 85, 105, 0.75);
+      color: var(--text-main);
+    }
+</style>
   <script src="https://unpkg.com/lucide@0.344.0/dist/umd/lucide.js"></script>
 </head>
 <body data-theme="night_standard">
@@ -426,6 +589,29 @@
         <button type="button" class="pref-pastel-swatch" data-color="#fce7f3" title="Pastel Rose" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#fce7f3;cursor:pointer;"></button>
         <button type="button" class="pref-pastel-swatch" data-color="#e2e8f0" title="Pastel Slate" style="width:20px;height:20px;border-radius:4px;border:1px solid #94a3b8;background:#e2e8f0;cursor:pointer;"></button>
         <input type="color" id="pref-bg-picker" value="#dbeafe" title="Custom background color" style="width:26px;height:22px;padding:0;border:1px solid var(--border-panel);border-radius:4px;background:transparent;cursor:pointer;margin-left:auto;">
+      </div>
+    </div>
+    <div class="form-row" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-panel); flex-direction: column; align-items: stretch; gap: 8px;">
+      <label style="font-weight: 600;">Glass Panels (Top Bar, Left &amp; Right)</label>
+      <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+        <span style="font-size: 10px; color: var(--text-muted);">Tint:</span>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="12,18,28" data-accent="#38bdf8" title="Midnight Slate" style="background:#0c121c;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="10,28,48" data-accent="#38bdf8" title="Arctic Cobalt" style="background:#0a1c30;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="10,36,30" data-accent="#34d399" title="Emerald Glass" style="background:#0a241e;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="32,16,46" data-accent="#c084fc" title="Amethyst Frost" style="background:#20102e;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="42,20,18" data-accent="#fb923c" title="Copper Smoke" style="background:#2a1412;"></button>
+        <button type="button" class="gp3d-glass-swatch" data-rgb="226,232,240" data-accent="#0284c7" title="Clear Frosted Light" style="background:#e2e8f0;"></button>
+        <input type="color" id="pref-glass-picker" value="#0c121c" title="Custom glass color" style="width:26px;height:22px;padding:0;border:1px solid var(--border-panel);border-radius:4px;background:transparent;cursor:pointer;margin-left:auto;">
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 10.5px;">
+        <span style="min-width: 52px; color: var(--text-muted);">Opacity</span>
+        <input type="range" id="pref-glass-alpha" min="0.25" max="0.96" step="0.02" value="0.72" style="flex:1;">
+        <span id="pref-glass-alpha-val" style="min-width: 32px; text-align:right;">72%</span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 10.5px;">
+        <span style="min-width: 52px; color: var(--text-muted);">Frost Blur</span>
+        <input type="range" id="pref-glass-blur" min="0" max="32" step="1" value="18" style="flex:1;">
+        <span id="pref-glass-blur-val" style="min-width: 32px; text-align:right;">18px</span>
       </div>
     </div>
     <div class="action-button-row" style="margin-top: 12px;">
@@ -971,7 +1157,7 @@
     // Action Pane Controller
     const assemblyOverlay = new AssemblyOverlayController({
       toolbarEl: document.getElementById('gp3d-assembly-bar'),
-      ribbonEl: document.getElementById('top-ribbon'),
+      ribbonEl: document.getElementById('ribbon-container'),
       onCommitJoint: async (payload) => {
         try {
           const resp = await fetch(`${basePath}/api/toolbar/execute`, {
@@ -1010,11 +1196,24 @@
         toolbarUI.executeAction(actionPane.activeTool, merged);
       }
     };
+    function _openRightActionPane() {
+      const rightPanel = document.querySelector('.panel-right, #right-panel, #action-pane-panel');
+      if (rightPanel) {
+        rightPanel.classList.add('is-open', 'pinned', 'glass-open');
+        rightPanel.classList.remove('collapsed', 'is-collapsed');
+      }
+    }
+    actionPane.onRequestOpen = () => _openRightActionPane();
     actionPane.onExecute = (formData) => {
       if (actionPane.activeTool) {
         const cmd = actionPane.activeTool.command || '';
+        const keepResultCmds = new Set([
+          'INSPECT_MEASURE', 'INSPECT_ANGLE', 'INSPECT_FACE_AREA', 'INSPECT_INTERFERENCE',
+          'CNC_LINUXCNC', 'CNC_POSTPROCESSOR', 'MESH_OPTIMIZE', 'MESH_TESSELLATE', 'BREP_REPAIR',
+          'METALLURGY_CASE_HARDEN', 'FEAT_XSECTION', 'FEATURE_DRAFT', 'SKETCH_OFFSET'
+        ]);
         if ((cmd.startsWith('FEATURE_') || cmd.startsWith('BOOLEAN_')) && !activePartId && selectedPartIds.size === 0) {
-          alert('Select a part or sketch in the viewport or Feature History & DAG first.');
+          actionPane.showStatus(actionPane.activeTool, 'Select a part or sketch in the viewport or Feature History & DAG first.', 'error');
           return;
         }
         const merged = { ...formData };
@@ -1022,10 +1221,15 @@
         if (selectedPartIds.size > 0 && !merged.part_ids) merged.part_ids = Array.from(selectedPartIds);
         if (cmd === 'TRANSFORM_MOVE') assemblyOverlay.clearMoveGhost();
         toolbarUI.executeAction(actionPane.activeTool, merged);
-        actionPane.unmount();
+        if (!keepResultCmds.has(cmd)) {
+          toolbarUI.clearActiveTool();
+        }
       }
     };
-    actionPane.onCancel = () => { assemblyOverlay.clearMoveGhost(); };
+    actionPane.onCancel = () => {
+      assemblyOverlay.clearMoveGhost();
+      toolbarUI.clearActiveTool();
+    };
 
     // Input Controller with Hierarchical Raycasting & CSnap
     const mockCamera = { position: { x: 250, y: 250, z: 250, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }, lookAt: () => {} };
@@ -1185,6 +1389,7 @@
 
     // Toolbar UI Controller
     const toolbarUI = new ToolbarUI({
+      onOpenActionPane: () => _openRightActionPane(),
       onActionExecuted: async (tool, data) => {
         const cmd = tool.command || tool.id;
         if (cmd === 'VIEW_ISOMETRIC') inputCtrl.setStandardView('iso');
@@ -1462,6 +1667,42 @@
             if (part) propertiesUI.setPart(part);
           }
         }
+        else if (cmd === 'ASSEMBLY_OVERLAY_TOGGLE') {
+          if (assemblyOverlay) {
+            const nextState = !assemblyOverlay.overlayActive;
+            assemblyOverlay.setOverlayActive(nextState);
+            actionPane.showMessage(nextState ? 'Assembly & Joint Mode enabled. Pick two parts or use Animation controls.' : 'Assembly Mode closed.', false);
+          }
+          return;
+        }
+        else if (cmd === 'ANIMATION_PLAY') {
+          window._gp3dAnim.playing = true;
+          window._gp3dAnim.lastTs = performance.now();
+          actionPane.showMessage('Animation playing (driving committed joints).', false);
+          return;
+        }
+        else if (cmd === 'ANIMATION_PAUSE') {
+          window._gp3dAnim.playing = false;
+          actionPane.showMessage(`Animation paused at ${window._gp3dAnim.time.toFixed(1)}s.`, false);
+          return;
+        }
+        else if (cmd === 'ANIMATION_STOP') {
+          window._gp3dAnim.playing = false;
+          window._gp3dAnim.time = 0.0;
+          window._gp3dAnim.applyFrame(0.0);
+          actionPane.showMessage('Animation stopped and reset.', false);
+          return;
+        }
+        else if (cmd === 'ANIMATION_REWIND') {
+          window._gp3dAnim.time = 0.0;
+          window._gp3dAnim.applyFrame(0.0);
+          actionPane.showMessage('Animation rewound to 0.0s.', false);
+          return;
+        }
+        else if (cmd === 'ANIMATION_EXPORT_VIDEO') {
+          window._gp3dAnim.exportVideo();
+          return;
+        }
         else if (cmd === 'SCRIPT_RUNNER') {
           const srModal = document.getElementById('gp3d-script-modal');
           if (srModal) srModal.style.display = 'flex';
@@ -1555,6 +1796,38 @@
             }
           });
         }
+        else if (cmd === 'SKETCH_NEW') {
+          if (data === null || !data || typeof data.center_x === 'undefined') {
+            actionPane.mountToolForm({
+              ...tool,
+              label: 'New Sketch Plane',
+              category: 'Draft Tools',
+              tooltip: 'Set center point and angle to show the ghost sketch plane, then draw Line / Rect / Circle. Each shape saves as its own part ready to Extrude.',
+              schema: [
+                { key: 'plane_name', label: 'Base Plane', type: 'select', options: ['XY', 'XZ', 'YZ'], default: 'XY' },
+                { key: 'center_x', label: 'Center X (mm)', type: 'number', default: 0, step: 10 },
+                { key: 'center_y', label: 'Center Y (mm)', type: 'number', default: 0, step: 10 },
+                { key: 'center_z', label: 'Center Z (mm)', type: 'number', default: 0, step: 10 },
+                { key: 'angle_deg', label: 'Plane Angle (°)', type: 'number', default: 0, step: 5 },
+              ]
+            });
+            return;
+          }
+          const st = window.__gp3dSketchState || (window.__gp3dSketchState = { active: false, tool: 'circle', pending: [], entities: [] });
+          st.plane = {
+            name: data.plane_name || 'XY',
+            center: [Number(data.center_x || 0), Number(data.center_y || 0), Number(data.center_z || 0)],
+            angle_deg: Number(data.angle_deg || 0),
+          };
+          st.active = true;
+          const skBanner = document.getElementById('gp3d-sketch-banner');
+          const skOverlay = document.getElementById('gp3d-sketch-overlay');
+          const skStatus = document.getElementById('gp3d-sketch-status');
+          if (skBanner) skBanner.style.display = 'flex';
+          if (skOverlay) skOverlay.style.display = 'block';
+          if (skStatus) skStatus.textContent = `Ghost Plane ${st.plane.name} (${st.plane.angle_deg}°) active — pick Line / Rect / Circle to draw`;
+          actionPane.showStatus(tool, `Ghost plane ${st.plane.name} (${st.plane.angle_deg}°) established at [${st.plane.center.join(', ')}] mm. Pick any sketch tool to draw; press Enter to save each shape separately.`, 'success');
+        }
         else if (cmd.startsWith('SKETCH_')) {
           const skBanner = document.getElementById('gp3d-sketch-banner');
           const skStatus = document.getElementById('gp3d-sketch-status');
@@ -1573,6 +1846,32 @@
             skOverlay.height = window.innerHeight;
             const ctx = skOverlay.getContext('2d');
             ctx.clearRect(0, 0, skOverlay.width, skOverlay.height);
+            // Draw ghost sketch plane grid & center crosshair
+            const pl = st.plane || { name: 'XY', center: [0, 0, 0], angle_deg: 0, size_mm: 240 };
+            const gx = skOverlay.width * 0.5;
+            const gy = skOverlay.height * 0.5;
+            const half = Math.min(skOverlay.width, skOverlay.height) * 0.28;
+            ctx.save();
+            ctx.translate(gx, gy);
+            ctx.rotate((Number(pl.angle_deg || 0) * Math.PI) / 180);
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+            ctx.setLineDash([6, 4]);
+            ctx.lineWidth = 1.5;
+            ctx.fillRect(-half, -half, half * 2, half * 2);
+            ctx.strokeRect(-half, -half, half * 2, half * 2);
+            ctx.setLineDash([]);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+            ctx.lineWidth = 1;
+            const step = half / 4;
+            for (let k = -3; k <= 3; k++) {
+              ctx.beginPath(); ctx.moveTo(k * step, -half); ctx.lineTo(k * step, half); ctx.stroke();
+              ctx.beginPath(); ctx.moveTo(-half, k * step); ctx.lineTo(half, k * step); ctx.stroke();
+            }
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = '600 11px ui-monospace, monospace';
+            ctx.fillText(`GHOST PLANE: ${pl.name} (${Number(pl.angle_deg || 0).toFixed(0)}°) · Center [${(pl.center || [0,0,0]).join(', ')}] mm`, -half + 8, -half + 16);
+            ctx.restore();
             ctx.strokeStyle = '#38bdf8';
             ctx.fillStyle = 'rgba(56,189,248,0.14)';
             ctx.lineWidth = 2;
@@ -1613,6 +1912,8 @@
                 body: JSON.stringify({
                   command: 'SKETCH_COMMIT',
                   params: {
+                    plane: st.plane || { name: 'XY', center: [0, 0, 0], angle_deg: 0 },
+                    sketch_name: (st.plane && st.plane.sketch_name) || `Sketch_${Date.now().toString().slice(-3)}`,
                     entities: st.entities.map((e) => ({
                       kind: e.kind,
                       points: e.screenPts.map(([sx, sy]) => [sx - window.innerWidth * 0.5, window.innerHeight * 0.5 - sy, 0])
@@ -1695,6 +1996,23 @@
           }
           if (data && data.document) syncRenderRegistryFromDoc(data.document, data.parts_geometry);
         }
+        else if (cmd === 'INSPECT_MEASURE' || cmd === 'INSPECT_ANGLE' || cmd === 'INSPECT_FACE_AREA') {
+          if (data === null || (typeof data === 'object' && Object.keys(data).length === 0)) {
+            fetch(`${basePath}/api/toolbar/execute`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ button_id: tool.id, command: cmd, params: { part_id: activePartId } })
+            }).then(r => r.json()).then(res => {
+              if (res && res.metrics) {
+                actionPane.showResult({ title: tool.label || cmd, message: res.message, metrics: res.metrics });
+              } else {
+                actionPane.showStatus(tool, (res && res.error) || 'Select a part to inspect.', 'error');
+              }
+            }).catch(err => actionPane.showStatus(tool, String(err.message || err), 'error'));
+          } else if (data && data.metrics) {
+            actionPane.showResult({ title: tool.label || cmd, message: data.message, metrics: data.metrics });
+          }
+        }
         else if (cmd === 'INSPECT_VOLUME' || cmd === 'INSPECT_MASS') {
           const targetIds = selectedPartIds.size > 0 ? Array.from(selectedPartIds) : (activePartId ? [activePartId] : []);
           let totalVol = 0, totalMass = 0;
@@ -1749,6 +2067,53 @@
           }
           hm.hidden = false;
           hm.style.display = 'flex';
+        }
+        else if (cmd === 'SKETCH_TRIM') {
+          if (draftState && draftState.shapes && draftState.shapes.length > 0) {
+            const removed = draftState.shapes.pop();
+            if (typeof redrawOverlay === 'function') redrawOverlay();
+            actionPane.showStatus(tool, `Trimmed last sketch entity (${removed.kind || 'segment'}). ${draftState.shapes.length} remaining.`, 'success');
+          } else {
+            actionPane.showStatus(tool, 'No active sketch entities to trim.', 'info');
+          }
+        }
+        else if (cmd === 'SKETCH_OFFSET') {
+          if (data === null) {
+            actionPane.mountToolForm(tool, { distance_mm: 10, both_sides: false });
+          } else if (draftState && draftState.shapes && draftState.shapes.length > 0) {
+            const dist = Number(data.distance_mm || 10);
+            const both = !!data.both_sides;
+            const last = draftState.shapes[draftState.shapes.length - 1];
+            const copy = JSON.parse(JSON.stringify(last));
+            if (copy.u1 !== undefined) { copy.u1 += dist; copy.u2 += dist; copy.v1 += dist; copy.v2 += dist; }
+            if (copy.r !== undefined) { copy.r = Math.max(1, copy.r + dist); }
+            draftState.shapes.push(copy);
+            if (both) {
+              const copy2 = JSON.parse(JSON.stringify(last));
+              if (copy2.u1 !== undefined) { copy2.u1 -= dist; copy2.u2 -= dist; copy2.v1 -= dist; copy2.v2 -= dist; }
+              if (copy2.r !== undefined) { copy2.r = Math.max(1, copy2.r - dist); }
+              draftState.shapes.push(copy2);
+            }
+            if (typeof redrawOverlay === 'function') redrawOverlay();
+            actionPane.showStatus(tool, `Offset applied (${dist} mm${both ? ', both sides' : ''}).`, 'success');
+          } else {
+            actionPane.showStatus(tool, 'Draw a sketch entity first before applying Offset.', 'info');
+          }
+        }
+        else if (data && data.status === 'error') {
+          actionPane.showStatus(tool, data.error || 'Operation failed.', 'error');
+        }
+        else if (data && (data.metrics || data.gcode)) {
+          actionPane.showResult({
+            title: tool.label || cmd,
+            message: data.message || 'Completed.',
+            metrics: data.metrics || null,
+            codeText: data.gcode || null,
+            downloadName: data.filename || null,
+          });
+        }
+        else if (data && data.message) {
+          actionPane.showStatus(tool, data.message, 'success');
         }
         else {
           actionPane.mountToolForm(tool);
@@ -2383,7 +2748,91 @@
       if (draftState.active && draftState.plane) _renderOverlay();
       gl.depthMask(true);
       gl.disable(gl.BLEND);
-      requestAnimationFrame(render);
+      window._gp3dAnim = {
+      playing: false,
+      time: 0.0,
+      lastTs: 0,
+      recording: false,
+      baseRotations: new Map(),
+      basePositions: new Map(),
+      applyFrame(tSec) {
+        const doc = currentDocument;
+        if (!doc || !doc.parts || !renderParts) return;
+        const joints = Array.isArray(doc.joints) ? doc.joints : Object.values(doc.joints || {});
+        if (!joints.length) {
+          // If no joints committed yet, gently spin active part so user sees live preview
+          const activeId = activePartId;
+          const rp = activeId ? renderParts.get(activeId) : null;
+          const dp = activeId ? doc.parts[activeId] : null;
+          if (rp && dp) {
+            if (!this.baseRotations.has(activeId)) {
+              this.baseRotations.set(activeId, [...(dp.rotation_deg || [0, 0, 0])]);
+            }
+            const b = this.baseRotations.get(activeId);
+            rp.rotation_deg = [b[0], b[1], b[2] + tSec * 45.0];
+          }
+          return;
+        }
+        joints.forEach((j, idx) => {
+          const targetId = j.part_b_id || j.part_b;
+          const dp = doc.parts[targetId];
+          const rp = renderParts.get(targetId);
+          if (!dp || !rp) return;
+          if (!this.baseRotations.has(targetId)) {
+            this.baseRotations.set(targetId, [...(dp.rotation_deg || [0, 0, 0])]);
+          }
+          if (!this.basePositions.has(targetId)) {
+            this.basePositions.set(targetId, [...(dp.position_mm || [0, 0, 0])]);
+          }
+          const br = this.baseRotations.get(targetId);
+          const bp = this.basePositions.get(targetId);
+          const jtype = String(j.joint_type || 'rigid').toLowerCase();
+          const dir = (idx % 2 === 0) ? 1 : -1;
+          if (jtype === 'revolute' || jtype === 'cylindrical' || jtype === 'ball') {
+            const deg = (tSec * 60.0) * dir;
+            rp.rotation_deg = [br[0], br[1], br[2] + deg];
+          } else if (jtype === 'slider' || jtype === 'pin_slot') {
+            const off = Math.sin(tSec * 2.0) * 40.0;
+            rp.position_mm = [bp[0] + off, bp[1], bp[2]];
+          }
+        });
+      },
+      exportVideo() {
+        if (this.recording) return;
+        if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+          actionPane.showMessage('Video export requires a browser supporting canvas.captureStream() and MediaRecorder.', true);
+          return;
+        }
+        const mimeCandidates = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+        const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+        const stream = canvas.captureStream(30);
+        const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        const chunks = [];
+        this.recording = true;
+        const wasPlaying = this.playing;
+        this.playing = true;
+        this.lastTs = performance.now();
+        actionPane.showMessage('Recording 5-second animation video from viewport...', false);
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+        rec.onstop = () => {
+          this.recording = false;
+          this.playing = wasPlaying;
+          const ext = (mimeType && mimeType.includes('mp4')) ? 'mp4' : 'webm';
+          const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `TruckCAD_animation_${Date.now()}.${ext}`;
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 1000);
+          actionPane.showMessage(`Exported animation video (.${ext}).`, false);
+        };
+        rec.start();
+        setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 5000);
+      }
+    };
+    requestAnimationFrame(render);
       frames++;
       if (time - lastTime >= 1000) {
         fpsStat.textContent = frames;
@@ -2554,6 +3003,13 @@
         trackballGizmo.render(viewMatrix);
       }
 
+      if (window._gp3dAnim && window._gp3dAnim.playing) {
+        const nowTs = performance.now();
+        const dt = Math.min(0.1, Math.max(0, (nowTs - (window._gp3dAnim.lastTs || nowTs)) / 1000.0));
+        window._gp3dAnim.lastTs = nowTs;
+        window._gp3dAnim.time += dt;
+        window._gp3dAnim.applyFrame(window._gp3dAnim.time);
+      }
       const frameDur = performance.now() - frameStart;
       if (telemFrameTime) telemFrameTime.textContent = `${frameDur.toFixed(1)} ms`;
     }
@@ -2566,7 +3022,7 @@
   </div>
   <canvas id="gp3d-sketch-overlay" style="display:none;position:fixed;inset:0;width:100%;height:100%;z-index:15;cursor:crosshair;"></canvas>
   <div id="gp3d-assembly-bar" role="toolbar" aria-label="Assembly and Joint Overlay">
-    <span class="group-label">Assembly</span>
+    <span class="gp3d-assy-label">Assembly Joints</span>
     <button type="button" data-role="overlay-toggle" aria-pressed="false" title="Toggle Assembly Overlay Mode (keeps Move/Translate/Rotate, Selection & View active; greys out other tools)">Assembly Mode</button>
     <button type="button" data-joint="rigid" aria-pressed="false" title="Rigid / Fastened (0 DoF)">Rigid</button>
     <button type="button" data-joint="revolute" aria-pressed="false" title="Revolute / Hinge (1 Rot DoF)">Revolute</button>
@@ -2583,6 +3039,161 @@
       <span class="j-status" data-role="joint-status"></span>
     </div>
   </div>
-  <script type="module" src="./js/electrical_workbench.js"></script>
+  <!-- Slide-out edge tabs for unlocked glass panels -->
+  <button type="button" id="gp3d-tab-top" class="gp3d-edge-tab" title="Top Bar Lock / Slide">Top Bar ▾</button>
+  <button type="button" id="gp3d-tab-left" class="gp3d-edge-tab" title="Feature History & DAG Lock / Slide">DAG</button>
+  <button type="button" id="gp3d-tab-right" class="gp3d-edge-tab" title="Contextual Action Pane Lock / Slide">Actions</button>
+  <script>
+    (function () {
+      const STORAGE_KEY = 'gp3d_glass_prefs_v1';
+      const LOCK_KEY = 'gp3d_panel_locks_v1';
+      const root = document.documentElement;
+      const topEl = document.getElementById('top-ribbon');
+      const leftEl = document.getElementById('left-drawer');
+      const rightEl = document.getElementById('right-drawer');
+      const tabTop = document.getElementById('gp3d-tab-top');
+      const tabLeft = document.getElementById('gp3d-tab-left');
+      const tabRight = document.getElementById('gp3d-tab-right');
+
+      const loadJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') || d; } catch { return d; } };
+      const saveJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+      const hexToRgbStr = (hex) => {
+        const clean = String(hex || '#0c121c').replace('#', '');
+        const n = parseInt(clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean, 16);
+        return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+      };
+
+      const prefs = loadJson(STORAGE_KEY, { rgb: '12,18,28', alpha: 0.72, blur: 18, accent: '#38bdf8' });
+      const applyGlass = () => {
+        root.style.setProperty('--gp3d-glass-rgb', prefs.rgb);
+        root.style.setProperty('--gp3d-glass-alpha', String(prefs.alpha));
+        root.style.setProperty('--gp3d-glass-blur', `${prefs.blur}px`);
+        if (prefs.accent) root.style.setProperty('--gp3d-glass-accent', prefs.accent);
+        const aSlider = document.getElementById('pref-glass-alpha');
+        const aVal = document.getElementById('pref-glass-alpha-val');
+        const bSlider = document.getElementById('pref-glass-blur');
+        const bVal = document.getElementById('pref-glass-blur-val');
+        if (aSlider) aSlider.value = String(prefs.alpha);
+        if (aVal) aVal.textContent = `${Math.round(prefs.alpha * 100)}%`;
+        if (bSlider) bSlider.value = String(prefs.blur);
+        if (bVal) bVal.textContent = `${prefs.blur}px`;
+      };
+      applyGlass();
+
+      // Wire preferences swatches & sliders
+      document.querySelectorAll('.gp3d-glass-swatch').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          prefs.rgb = btn.dataset.rgb || '12,18,28';
+          prefs.accent = btn.dataset.accent || '#38bdf8';
+          applyGlass();
+          saveJson(STORAGE_KEY, prefs);
+        });
+      });
+      const picker = document.getElementById('pref-glass-picker');
+      if (picker) picker.addEventListener('input', () => {
+        prefs.rgb = hexToRgbStr(picker.value);
+        applyGlass();
+        saveJson(STORAGE_KEY, prefs);
+      });
+      const aSlider = document.getElementById('pref-glass-alpha');
+      if (aSlider) aSlider.addEventListener('input', () => {
+        prefs.alpha = Number(aSlider.value);
+        applyGlass();
+        saveJson(STORAGE_KEY, prefs);
+      });
+      const bSlider = document.getElementById('pref-glass-blur');
+      if (bSlider) bSlider.addEventListener('input', () => {
+        prefs.blur = Number(bSlider.value);
+        applyGlass();
+        saveJson(STORAGE_KEY, prefs);
+      });
+
+      // Inject lock/pin buttons onto Left DAG, Right Action Pane, and Top Bar
+      const locks = loadJson(LOCK_KEY, { top: true, left: true, right: true });
+      const lockSyncMap = {};
+      const makeLockBtn = (key, label) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'gp3d-lock-btn';
+        const sync = () => {
+          const isLocked = !!locks[key];
+          b.classList.toggle('is-locked', isLocked);
+          b.textContent = isLocked ? `🔒 ${label}` : `🔓 Slide`;
+          const el = key === 'top' ? topEl : (key === 'left' ? leftEl : rightEl);
+          const tab = key === 'top' ? tabTop : (key === 'left' ? tabLeft : tabRight);
+          if (el) el.classList.toggle('gp3d-unlocked', !isLocked);
+          if (tab) tab.style.display = isLocked ? 'none' : 'inline-flex';
+        };
+        lockSyncMap[key] = sync;
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          locks[key] = !locks[key];
+          saveJson(LOCK_KEY, locks);
+          sync();
+        });
+        sync();
+        return b;
+      };
+
+      const leftTitle = leftEl && leftEl.querySelector('.drawer-title');
+      if (leftTitle) {
+        leftTitle.classList.add('gp3d-panel-header-flex');
+        leftTitle.appendChild(makeLockBtn('left', 'Locked'));
+      }
+      const rightTitle = rightEl && rightEl.querySelector('.drawer-title');
+      if (rightTitle) {
+        rightTitle.classList.add('gp3d-panel-header-flex');
+        rightTitle.appendChild(makeLockBtn('right', 'Locked'));
+      }
+      if (topEl) {
+        const topBarLock = makeLockBtn('top', 'Bar Locked');
+        topBarLock.style.position = 'fixed';
+        topBarLock.style.top = '6px';
+        topBarLock.style.right = '10px';
+        topBarLock.style.zIndex = '43';
+        document.body.appendChild(topBarLock);
+      }
+
+      // Hover/click on edge tabs peeks unlocked panels cleanly
+      const wirePeek = (tab, el, key) => {
+        if (!tab || !el) return;
+        tab.addEventListener('mouseenter', () => el.classList.add('gp3d-peek'));
+        tab.addEventListener('click', () => {
+          locks[key] = true;
+          saveJson(LOCK_KEY, locks);
+          el.classList.remove('gp3d-unlocked', 'gp3d-peek');
+          tab.style.display = 'none';
+          if (typeof lockSyncMap[key] === 'function') lockSyncMap[key]();
+        });
+        el.addEventListener('mouseleave', () => el.classList.remove('gp3d-peek'));
+      };
+      wirePeek(tabTop, topEl, 'top');
+      wirePeek(tabLeft, leftEl, 'left');
+      wirePeek(tabRight, rightEl, 'right');
+    })();
+  </script>
+
+  <script>
+    (function _dockAssemblyBar() {
+      function attach() {
+        const ribbon = document.getElementById('top-ribbon');
+        const assyBar = document.getElementById('gp3d-assembly-bar');
+        if (ribbon && assyBar && assyBar.parentElement !== ribbon) {
+          ribbon.appendChild(assyBar);
+          const h = ribbon.offsetHeight || 140;
+          document.documentElement.style.setProperty('--ribbon-height', `${h}px`);
+        }
+      }
+      attach();
+      const mo = new MutationObserver(() => attach());
+      const ribbon = document.getElementById('top-ribbon');
+      if (ribbon) mo.observe(ribbon, { childList: true });
+      window.addEventListener('DOMContentLoaded', attach);
+      window.addEventListener('load', attach);
+      setTimeout(attach, 400);
+      setTimeout(attach, 1200);
+    })();
+  </script>
 </body>
 </html>
