@@ -1138,6 +1138,53 @@ async def execute_toolbar_action():
             cad_document.mutate_sequence()
             return jsonify(_document_response(modified_part_id=part.part_id, opacity=part.params["opacity"]))
 
+    elif command == "SKETCH_PLANE_CREATE":
+        plane = params.get("plane") or {}
+        center = plane.get("center") or [0.0, 0.0, 0.0]
+        plane_name = str(plane.get("name") or "XY")
+        angle_deg = float(plane.get("angle_deg", 0.0))
+        sketch_label = str(params.get("sketch_name") or f"Sketch_{cad_document._part_counter + 1}")
+        _push_document_undo()
+        # v5: Do not introduce standalone sketch plane nodes into the DAG
+        return jsonify(_document_response(
+            sketch_name=sketch_label,
+            message=f"Ghost sketch plane '{sketch_label}' active on {plane_name} ({angle_deg:.0f} deg). Draw shapes and Commit to add them to the DAG.",
+        ))
+        plane_part = cad_document.add_part(
+            name=f"{sketch_label}_Plane",
+            dimensions_mm=(200.0, 200.0, 0.5),
+            volume_cm3=0.0,
+            surface_area_cm2=400.0,
+            mesh_type="sketch",
+            params={
+                "is_sketch_plane": True,
+                "sketch_parent": sketch_label,
+                "plane": plane_name,
+                "angle_deg": angle_deg,
+                "ghost": True,
+                "hidden": False,
+                "color_hex": "#38bdf8",
+                "opacity": 0.18,
+                "normal": plane.get("normal"),
+                "u": plane.get("u"),
+                "v": plane.get("v"),
+            },
+            position_mm=[float(center[0]), float(center[1]), float(center[2])],
+        )
+        if plane_name.upper() == "XZ":
+            plane_part.rotation_deg = [90.0 + angle_deg, 0.0, 0.0]
+        elif plane_name.upper() == "YZ":
+            plane_part.rotation_deg = [0.0, 0.0, 90.0 + angle_deg]
+        else:
+            plane_part.rotation_deg = [0.0, angle_deg, 0.0]
+        cad_document.mutate_sequence()
+        v, idx_arr = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_arr)
+        return jsonify(_document_response(
+            part_id=plane_part.part_id,
+            sketch_name=sketch_label,
+            message=f"Created sketch plane '{plane_part.name}' in DAG on {plane_name} ({angle_deg:.0f} deg).",
+        ))
     elif command == "SKETCH_COMMIT":
         entities = params.get("entities") or []
         plane = params.get("plane") or {}
@@ -1192,6 +1239,18 @@ async def execute_toolbar_action():
             else:
                 np_part.rotation_deg = [0.0, angle_deg, 0.0]
             created_ids.append(np_part.part_id)
+        # Auto-hide the parent ghost sketch plane once draft items are saved and visible
+        parent_plane_id = params.get("parent_plane_id")
+        if params.get("hide_ghost_plane", True):
+            for p in cad_document.parts.values():
+                if (parent_plane_id and p.part_id == parent_plane_id) or (
+                    p.params.get("is_sketch_plane") and p.params.get("sketch_parent") == sketch_label
+                ):
+                    p.params["ghost"] = False
+                    p.params["hidden"] = True
+                    p.params["opacity"] = 0.0
+                    if hasattr(p, "visible"):
+                        p.visible = False
         cad_document.mutate_sequence()
         v, idx_arr = cad_document.get_combined_geometry()
         await stream_server.broadcast_geometry(v, idx_arr)
@@ -1357,8 +1416,9 @@ async def execute_toolbar_action():
         msg = f"{command} applied to {part.name}"
 
         if command == "FEATURE_EXTRUDE":
-            dist = max(0.5, float(params.get("distance_mm", 50.0)))
+            raw_dist = float(params.get("distance_mm", 50.0))
             if part.mesh_type == "sketch":
+                dist = max(0.5, raw_dist)
                 # Convert sketch part into a solid extrusion
                 w, h, _ = part.dimensions_mm
                 solid_part = cad_document.add_part(
@@ -1373,10 +1433,25 @@ async def execute_toolbar_action():
                 msg = f"Extruded sketch '{part.name}' by {dist:.1f} mm -> {solid_part.name}"
                 part = solid_part
             else:
-                w, h, d = part.dimensions_mm
-                part.dimensions_mm = (w, h, max(0.5, d + dist))
-                part.volume_cm3 = (w * h * part.dimensions_mm[2]) / 1000.0
-                msg = f"Extruded '{part.name}' +{dist:.1f} mm along Z"
+                normal = params.get("face_normal") or [0.0, 0.0, 1.0]
+                nx, ny, nz = float(normal[0]), float(normal[1]), float(normal[2])
+                axis = max(range(3), key=lambda i: abs((nx, ny, nz)[i]))
+                sign = 1.0 if (nx, ny, nz)[axis] >= 0 else -1.0
+                axis_label = ("X", "Y", "Z")[axis]
+
+                dims = list(part.dimensions_mm)
+                pos = list(part.position_mm)
+                old_dim = float(dims[axis])
+                new_dim = max(0.5, old_dim + raw_dist)
+                delta = new_dim - old_dim
+
+                dims[axis] = new_dim
+                pos[axis] = float(pos[axis]) + sign * delta * 0.5
+                part.dimensions_mm = (dims[0], dims[1], dims[2])
+                part.position_mm = pos
+                part.volume_cm3 = (dims[0] * dims[1] * dims[2]) / 1000.0
+                part.surface_area_cm2 = 2.0 * (dims[0] * dims[1] + dims[0] * dims[2] + dims[1] * dims[2]) / 100.0
+                msg = f"Extruded '{part.name}' {delta:+.1f} mm on {'+' if sign > 0 else '-'}{axis_label} face"
         elif command == "FEATURE_HOLE":
             dia = max(1.0, float(params.get("diameter_mm", 20.0)))
             depth = max(1.0, float(params.get("depth_mm", part.dimensions_mm[2] + 20.0)))
@@ -3051,13 +3126,14 @@ async def run_cadquery_script():
             encoding="utf-8",
         )
 
+        script_timeout = max(60, int(os.environ.get("GP3D_SCRIPT_TIMEOUT_SECONDS", "1800")))
         proc = await asyncio.to_thread(
             subprocess.run,
             [str(interpreter), str(runner_script), str(work_dir)],
             cwd=str(work_dir),
             capture_output=True,
             text=True,
-            timeout=180,
+            timeout=script_timeout,
             check=False,
         )
         stdout = (proc.stdout or "").strip()
@@ -3120,7 +3196,8 @@ async def run_cadquery_script():
             "output_file": out_path.name,
         }), status_code
     except subprocess.TimeoutExpired:
-        return jsonify({"status": "error", "error": "Script timed out after 180 seconds."}), 504
+        timeout_sec = max(60, int(os.environ.get("GP3D_SCRIPT_TIMEOUT_SECONDS", "1800")))
+        return jsonify({"status": "error", "error": f"Script timed out after {timeout_sec} seconds."}), 504
     except Exception as exc:
         app.logger.exception("Script runner failed")
         return jsonify({"status": "error", "error": f"{type(exc).__name__}: {exc}"}), 500

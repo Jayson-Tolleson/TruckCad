@@ -556,7 +556,7 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 2,
         "legacy_ids": [],
         "schema": [
-            {"key": "sketch_plane", "label": "Support Plane", "type": "select", "options": ["Selected Face", "XY Plane", "XZ Plane", "YZ Plane"], "default": "Selected Face"}
+            {"key": "sketch_plane", "label": "Support Plane", "type": "select", "options": ["Selected Face", "Custom Plane", "XY Plane", "XZ Plane", "YZ Plane"], "default": "Selected Face"}
         ]
     },
     {
@@ -1477,7 +1477,7 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
     {
         "id": "btn-pcb-board",
         "label": "PCB Board",
-        "category": "PCB",
+        "category": "Wiring & Electrical",
         "tooltip": "Create FR-4 PCB substrate or SMD/DIP electronic component",
         "icon": "cpu",
         "hotkey": None,

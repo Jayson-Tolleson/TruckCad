@@ -225,8 +225,18 @@ export class ActionPaneUI {
     commitBtn.textContent = 'Commit Operation';
     commitBtn.className = 'btn-action-commit';
     commitBtn.onclick = () => {
+      if (commitBtn.dataset.committed === '1') return;
+      const cmd = (tool && (tool.command || tool.id)) || '';
+      const isPrimitive = cmd.startsWith('CREATE_') || cmd.startsWith('PRIMITIVE_') || cmd.startsWith('PRIM_') || cmd.startsWith('btn-prim-');
       const payload = this.getFormData(schema);
+      if (isPrimitive) {
+        commitBtn.dataset.committed = '1';
+        commitBtn.disabled = true;
+      }
       this.onExecute(payload);
+      if (isPrimitive) {
+        this.unmount();
+      }
     };
 
     const cancelBtn = document.createElement('button');

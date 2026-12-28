@@ -140,7 +140,7 @@ export class ToolbarUI {
           gDiv.className = 'tool-group';
           const label = document.createElement('span');
           label.className = 'group-label';
-          const displayCat = cat === 'Wiring & Electrical' ? 'Electrical' : cat;
+          const displayCat = cat === 'Wiring & Electrical' ? 'Electrical / Wiring / PCB' : cat;
           label.innerHTML = `${catIcons[cat] || ''}${displayCat}`;
           gDiv.appendChild(label);
           rowDiv.appendChild(gDiv);
