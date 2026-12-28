@@ -5,6 +5,7 @@ Sections 2, 3, 4, 5, 6 of Technical Architectural Specification (paper.md).
 """
 
 from __future__ import annotations
+import copy
 import abc
 import hashlib
 import time
@@ -435,6 +436,118 @@ class CADDocument:
         self.selection.set_selection(part.topology_map[solid_uid])
         self.mutate_sequence()
         return part
+
+    def duplicate_part(self, source_part_id: str, offset_mm: Optional[List[float]] = None) -> PartDefinition:
+        """Create an independent document/DAG copy of an existing part.
+
+        The copy retains its display mesh, physical metadata, transforms, and
+        feature history, but receives fresh part, topology, and feature IDs.
+        The default offset is zero; callers decide the placement policy.
+        """
+        source = self.parts.get(str(source_part_id))
+        if source is None:
+            raise KeyError(f"Cannot duplicate missing part: {source_part_id}")
+
+        offset = list(offset_mm or (50.0, 0.0, 0.0))
+        if len(offset) != 3:
+            raise ValueError("Part duplication offset must contain exactly three values")
+        offset = [float(value) for value in offset]
+        if not all(np.isfinite(value) for value in offset):
+            raise ValueError("Part duplication offset must contain finite values")
+
+        new_part_id = self._next_part_id()
+        while new_part_id in self.parts:
+            new_part_id = self._next_part_id()
+
+        duplicated = copy.deepcopy(source)
+        duplicated.part_id = new_part_id
+        duplicated.name = f"{source.name} Copy"
+        duplicated.position_mm = [
+            float(source.position_mm[i]) + offset[i] for i in range(3)
+        ]
+        duplicated.params = copy.deepcopy(source.params or {})
+        duplicated.params["duplicate_of_part_id"] = source.part_id
+
+        # A copied object is a separate topology owner. Never reuse the source
+        # entity UIDs, otherwise selecting the copy could mutate/select its
+        # source through the authoritative document selection map.
+        topology_uid_map: Dict[str, str] = {}
+        new_topology: Dict[str, TopologyReference] = {}
+        for index, (old_uid, old_ref) in enumerate(source.topology_map.items()):
+            new_uid = TopologyReference.generate_uid(
+                new_part_id,
+                old_ref.shape_type,
+                index,
+                f"duplicate:{source.part_id}:{old_uid}",
+            )
+            topology_uid_map[old_uid] = new_uid
+            new_topology[new_uid] = TopologyReference(
+                entity_uid=new_uid,
+                parent_part_id=new_part_id,
+                shape_type=old_ref.shape_type,
+                historical_ancestry=list(old_ref.historical_ancestry) + [source.part_id],
+                geometric_context=copy.deepcopy(old_ref.geometric_context),
+            )
+        duplicated.topology_map = new_topology
+
+        # Clone the existing feature history while rewriting internal feature
+        # dependencies and topology outputs. Append one explicit FEATURE_COPY
+        # node, so the duplicate is visible as a distinct operation in the DAG.
+        source_dag = source.feature_dag
+        feature_order = list(source_dag.execution_order or source_dag.nodes.keys())
+        feature_id_map = {
+            old_id: f"{old_id}_copy_{new_part_id}" for old_id in feature_order
+        }
+        duplicated_dag = FeatureDAG()
+        for old_id in feature_order:
+            old_node = source_dag.nodes.get(old_id)
+            if old_node is None:
+                continue
+            new_node = copy.deepcopy(old_node)
+            new_node.feature_id = feature_id_map[old_id]
+            new_node.dependencies = [
+                feature_id_map.get(dep, dep) for dep in old_node.dependencies
+            ]
+            new_node.evaluated_topology_uids = [
+                topology_uid_map.get(uid, uid)
+                for uid in old_node.evaluated_topology_uids
+            ]
+            duplicated_dag.nodes[new_node.feature_id] = new_node
+
+        duplicated_dag._topological_sort()
+        depended_on = {
+            dep
+            for node in duplicated_dag.nodes.values()
+            for dep in node.dependencies
+        }
+        terminal_features = [
+            feature_id
+            for feature_id in duplicated_dag.execution_order
+            if feature_id not in depended_on
+        ]
+        copy_feature_id = f"feat_copy_{new_part_id}"
+        duplicated_dag.add_feature(FeatureNode(
+            feature_id=copy_feature_id,
+            name=f"{source.name} Copy",
+            feature_type="FEATURE_COPY",
+            parameters={
+                "source_part_id": source.part_id,
+                "offset_mm": list(offset),
+                "independent_copy": True,
+            },
+            dependencies=terminal_features,
+            evaluated_topology_uids=list(new_topology.keys()),
+        ))
+        duplicated.feature_dag = duplicated_dag
+
+        self.parts[new_part_id] = duplicated
+        root_solid = next(
+            (ref for ref in duplicated.topology_map.values() if ref.shape_type == ShapeType.SOLID),
+            next(iter(duplicated.topology_map.values()), None),
+        )
+        self.selection.set_selection(root_solid)
+        self.mutate_sequence()
+        return duplicated
 
     def get_combined_geometry(self) -> Tuple[np.ndarray, np.ndarray]:
         """Generates contiguous unified VBO and index buffer for all visible parts in the scene."""

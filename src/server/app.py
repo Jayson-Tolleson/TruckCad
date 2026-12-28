@@ -78,6 +78,7 @@ DOCUMENT_HISTORY_LIMIT = 50
 _document_undo_stack = []
 _document_redo_stack = []
 _part_occ_shapes = {}  # part_id -> OpenCASCADE TopoDS_Shape for lossless STEP export
+_sketch_session_undo_before = {}  # provisional sketch session -> pre-session document snapshot
 
 
 def _copy_document_state(state):
@@ -94,16 +95,34 @@ def _copy_document_state(state):
     return copy.deepcopy(state, memo)
 
 
+def _make_document_snapshot():
+    # Keep B-Rep topology in the same transaction as the document's display mesh.
+    # TopoDS shapes are immutable handles for our purposes, so a shallow map copy is
+    # sufficient and avoids expensive deep-copying OCC internals.
+    return {
+        "__gp3d_snapshot__": True,
+        "document": _copy_document_state(cad_document.__dict__),
+        "occ_shapes": dict(_part_occ_shapes),
+    }
+
+
 def _push_document_undo() -> None:
-    _document_undo_stack.append(_copy_document_state(cad_document.__dict__))
+    _document_undo_stack.append(_make_document_snapshot())
     if len(_document_undo_stack) > DOCUMENT_HISTORY_LIMIT:
         _document_undo_stack.pop(0)
     _document_redo_stack.clear()
 
 
 def _restore_document_state(snapshot) -> None:
+    if isinstance(snapshot, dict) and snapshot.get("__gp3d_snapshot__") is True:
+        document_state = snapshot.get("document", {})
+        _part_occ_shapes.clear()
+        _part_occ_shapes.update(snapshot.get("occ_shapes", {}))
+    else:
+        # Backward compatibility for snapshots created before B-Rep history support.
+        document_state = snapshot
     cad_document.__dict__.clear()
-    cad_document.__dict__.update(_copy_document_state(snapshot))
+    cad_document.__dict__.update(_copy_document_state(document_state))
     # The dispatcher points to this stable CADDocument instance; reset explicitly
     # in case a future implementation replaces the document object itself.
     command_dispatcher.document = cad_document
@@ -204,12 +223,19 @@ async def execute_toolbar_action():
         reg_res = CANONICAL_TOOL_REGISTRY.execute(button_id, **params)
         command = reg_res.get("command") or button_id
 
+    # Normalize legacy toolbar command spellings after both direct-command and
+    # button-ID resolution so every client version reaches the same executor.
+    command = {
+        "FEATURE_DRAFT_ANGLE": "FEATURE_DRAFT",
+        "FEATURE_DRAFTANGLE": "FEATURE_DRAFT",
+    }.get(str(command or "").upper(), command)
+
     import math
     # Undo/Redo restores full document snapshots and streams the restored geometry.
     if command == "EDIT_UNDO":
         if not _document_undo_stack:
             return jsonify(_document_response('noop', message='Undo history is empty'))
-        _document_redo_stack.append(_copy_document_state(cad_document.__dict__))
+        _document_redo_stack.append(_make_document_snapshot())
         _restore_document_state(_document_undo_stack.pop())
         v, idx = cad_document.get_combined_geometry()
         await stream_server.broadcast_geometry(v, idx)
@@ -217,7 +243,7 @@ async def execute_toolbar_action():
     if command == "EDIT_REDO":
         if not _document_redo_stack:
             return jsonify(_document_response('noop', message='Redo history is empty'))
-        _document_undo_stack.append(_copy_document_state(cad_document.__dict__))
+        _document_undo_stack.append(_make_document_snapshot())
         if len(_document_undo_stack) > DOCUMENT_HISTORY_LIMIT:
             _document_undo_stack.pop(0)
         _restore_document_state(_document_redo_stack.pop())
@@ -234,6 +260,7 @@ async def execute_toolbar_action():
         cad_document.journal.undo_stack.clear()
         cad_document.journal.redo_stack.clear()
         cad_document._part_counter = 0
+        _sketch_session_undo_before.clear()
         cad_document._init_default_scene()
         v, idx = cad_document.get_combined_geometry()
         await stream_server.broadcast_geometry(v, idx)
@@ -298,36 +325,67 @@ async def execute_toolbar_action():
             return jsonify(_document_response(modified_part_id=part.part_id))
 
     elif command == "EDIT_DUPLICATE":
-        target_pid = params.get("part_id")
-        part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
-        if part:
-            _push_document_undo()
-            offset_x = float(params.get("offset_x_mm", 50.0))
-            copies = max(1, min(20, int(params.get("instances", 1))))
-            last_new = None
-            for ci in range(1, copies + 1):
-                new_pos = [part.position_mm[0] + offset_x * ci, part.position_mm[1], part.position_mm[2]]
-                np_part = cad_document.add_part(
-                    name=f"{part.name}_copy{ci}",
-                    dimensions_mm=part.dimensions_mm,
-                    volume_cm3=part.volume_cm3,
-                    surface_area_cm2=part.surface_area_cm2,
-                    mesh_type=part.mesh_type,
-                    params=copy.deepcopy(part.params),
-                    position_mm=new_pos,
-                    rotation_deg=list(part.rotation_deg),
-                    scale=list(part.scale),
-                )
-                if getattr(part, "mesh_vertices", None) is not None:
-                    np_part.mesh_vertices = part.mesh_vertices.copy()
-                if getattr(part, "mesh_indices", None) is not None:
-                    np_part.mesh_indices = part.mesh_indices.copy()
-                if part.part_id in _part_occ_shapes:
-                    _part_occ_shapes[np_part.part_id] = _part_occ_shapes[part.part_id]
-                last_new = np_part
-            v, idx = cad_document.get_combined_geometry()
-            await stream_server.broadcast_geometry(v, idx)
-            return jsonify(_document_response(part_id=last_new.part_id if last_new else None))
+        requested_ids = params.get("part_ids") or []
+        if isinstance(requested_ids, str):
+            requested_ids = [requested_ids]
+        if not requested_ids:
+            fallback_id = params.get("part_id")
+            if not fallback_id:
+                active = cad_document.get_active_part()
+                fallback_id = active.part_id if active else None
+            requested_ids = [fallback_id] if fallback_id else []
+        source_ids = list(dict.fromkeys(
+            str(part_id) for part_id in requested_ids if str(part_id) in cad_document.parts
+        ))
+        if not source_ids:
+            return jsonify({"status": "error", "error": "Select an existing part/feature in the DAG before copying."}), 400
+
+        duplicate_snapshot = _make_document_snapshot()
+        undo_stack_before = list(_document_undo_stack)
+        redo_stack_before = list(_document_redo_stack)
+        _push_document_undo()
+        offset_x = float(params.get("offset_x_mm", 50.0))
+        offset_y = float(params.get("offset_y_mm", 0.0))
+        offset_z = float(params.get("offset_z_mm", 0.0))
+        copies = max(1, min(20, int(params.get("instances", 1))))
+        created_ids = []
+        last_new = None
+        try:
+            for source_id in source_ids:
+                source_shape = _part_occ_shapes.get(source_id)
+                for copy_index in range(1, copies + 1):
+                    offset = [offset_x * copy_index, offset_y * copy_index, offset_z * copy_index]
+                    translated_shape = None
+                    if source_shape is not None:
+                        # B-Rep handles are treated as immutable. Build a new
+                        # translated TopoDS shape for the duplicate so exporting
+                        # or editing the copy cannot move the source body.
+                        from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+                        from OCP.gp import gp_Trsf, gp_Vec
+                        transform = gp_Trsf()
+                        transform.SetTranslation(gp_Vec(*offset))
+                        translated_shape = BRepBuilderAPI_Transform(source_shape, transform, True).Shape()
+
+                    new_part = cad_document.duplicate_part(source_id, offset_mm=offset)
+                    if translated_shape is not None:
+                        _part_occ_shapes[new_part.part_id] = translated_shape
+                    created_ids.append(new_part.part_id)
+                    last_new = new_part
+        except Exception as exc:
+            # Roll back the document and its B-Rep map as one transaction, so
+            # a failed clipboard paste never leaves partial DAG copies behind.
+            _restore_document_state(duplicate_snapshot)
+            _document_undo_stack[:] = undo_stack_before
+            _document_redo_stack[:] = redo_stack_before
+            return jsonify({"status": "error", "error": f"Duplicate failed; no copies were retained: {exc}"}), 500
+
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(
+            part_id=last_new.part_id if last_new else None,
+            part_ids=created_ids,
+            message=f"Created {len(created_ids)} independent feature copy/copies in the document DAG.",
+        ))
 
     elif command == "MATERIAL_ASSIGN":
         target_pid = params.get("part_id")
@@ -696,7 +754,7 @@ async def execute_toolbar_action():
         await stream_server.broadcast_geometry(v, idx_buf)
         return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {size} {kind} ({thread_style}, {quality})"))
 
-    elif command == "WIRE_CREATE":
+    elif command == "WIRE_CREATE" and str(params.get("mode") or "Straight Run") == "Straight Run":  # GP3D_WIRE_ROUTE_MERGE
         # Exact conductor OD (mm) + typical insulation wall for 24 AWG -> 1000 kcmil
         awg_od_mm = {
             "24 AWG": 1.45, "22 AWG": 1.65, "20 AWG": 1.90, "18 AWG": 2.25,
@@ -799,7 +857,7 @@ async def execute_toolbar_action():
         await stream_server.broadcast_geometry(v, idx_buf)
         return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {kind} ({l_mm:.0f} x {w_mm:.0f} x {t_mm:.1f} mm)"))
 
-    elif command == "WIRE_ROUTE":
+    elif command == "WIRE_ROUTE" or (command == "WIRE_CREATE" and str(params.get("mode") or "Straight Run") != "Straight Run"):
         awg_od_mm = {
             "24 AWG": 1.45, "22 AWG": 1.65, "20 AWG": 1.90, "18 AWG": 2.25,
             "16 AWG": 2.65, "14 AWG": 3.20, "12 AWG": 3.70, "10 AWG": 4.40,
@@ -812,7 +870,7 @@ async def execute_toolbar_action():
             "Green (GND)": "#16a34a", "Blue": "#2563eb", "Orange (HV)": "#f97316",
         }
         gauge = str(params.get("gauge") or "12 AWG")
-        route_style = str(params.get("route_style") or "S-Bend")
+        route_style = str(params.get("route_style") or params.get("mode") or "S-Bend")
         rx = float(params.get("run_x_mm", 220.0))
         ry = float(params.get("run_y_mm", 120.0))
         rz = float(params.get("run_z_mm", 60.0))
@@ -1185,9 +1243,177 @@ async def execute_toolbar_action():
             sketch_name=sketch_label,
             message=f"Created sketch plane '{plane_part.name}' in DAG on {plane_name} ({angle_deg:.0f} deg).",
         ))
+    elif command == "SKETCH_DRAFT_SYNC":
+        from src.core.sketch_ops import sync_sketch_session_to_document, cancel_sketch_session, SketchOperationError
+        session_id = str(params.get("session_id") or "").strip()
+        if not session_id:
+            return jsonify({"status": "error", "error": "A sketch session ID is required."}), 400
+        entities = params.get("entities") or []
+        if not entities:
+            # Clear removes the transient part and all of its provisional DAG
+            # children, but retains the session's original undo baseline so the
+            # user may continue drawing in the same sketch session.
+            cancel_sketch_session(cad_document, session_id)
+            return jsonify(_document_response(
+                session_id=session_id,
+                part_id=None,
+                draft_object_ids=[],
+                draft_object_count=0,
+                sketch_profile_count=0,
+                message="Sketch preview cleared; no provisional Draft Objects remain in the DAG.",
+            ))
+
+        request_snapshot = _make_document_snapshot()
+        created_baseline = session_id not in _sketch_session_undo_before
+        if created_baseline:
+            _sketch_session_undo_before[session_id] = request_snapshot
+        try:
+            sketch_label = str(params.get("sketch_name") or "Sketch In Progress")
+            sketch_part, draft_object_ids, closed_profile_count = sync_sketch_session_to_document(
+                cad_document,
+                session_id,
+                entities,
+                params.get("plane") or {},
+                sketch_label,
+            )
+        except Exception as exc:
+            _restore_document_state(request_snapshot)
+            if created_baseline:
+                _sketch_session_undo_before.pop(session_id, None)
+            app.logger.exception("Live sketch DAG sync failed")
+            return jsonify({"status": "error", "error": f"Could not update live sketch Draft Objects: {exc}"}), 422
+
+        # Provisional sketch display mesh is intentionally hidden: the active
+        # sketch canvas draws it, while the authoritative document/DAG exposes
+        # each Draft Object immediately. Commit makes this same part visible.
+        return jsonify(_document_response(
+            part_id=sketch_part.part_id,
+            session_id=session_id,
+            draft_object_ids=draft_object_ids,
+            draft_object_count=len(draft_object_ids),
+            sketch_profile_count=closed_profile_count,
+            message=(
+                f"Live DAG updated: {len(draft_object_ids)} provisional Draft Object(s) "
+                f"({closed_profile_count} closed profile(s)) under {sketch_part.name}."
+            ),
+        ))
+
+    elif command == "SKETCH_DRAFT_CANCEL":
+        from src.core.sketch_ops import cancel_sketch_session
+        session_id = str(params.get("session_id") or "").strip()
+        if session_id:
+            cancel_sketch_session(cad_document, session_id)
+            _sketch_session_undo_before.pop(session_id, None)
+        return jsonify(_document_response(
+            session_id=session_id,
+            cancelled=True,
+            message="Sketch cancelled; all provisional Draft Objects were removed from the document DAG.",
+        ))
+
     elif command == "SKETCH_COMMIT":
         entities = params.get("entities") or []
         plane = params.get("plane") or {}
+        if params.get("draft_uv"):
+            from src.core.sketch_ops import (
+                commit_sketch_to_document,
+                sync_sketch_session_to_document,
+                finalize_sketch_session,
+                SketchOperationError,
+            )
+            if not entities:
+                return jsonify({"status": "error", "error": "No sketch entities to commit."}), 400
+
+            session_id = str(params.get("session_id") or "").strip()
+            request_snapshot = _make_document_snapshot()
+            undo_snapshot = _sketch_session_undo_before.get(session_id) if session_id else None
+            if undo_snapshot is None:
+                undo_snapshot = request_snapshot
+            try:
+                sketch_label = str(params.get("sketch_name") or f"Sketch_{cad_document._part_counter + 1}")
+                if session_id:
+                    # Refresh from the final client entity list, then harden the
+                    # exact same server-side part and Draft DAG nodes created
+                    # during drawing. No replacement/duplicate sketch is made.
+                    sketch_part, draft_object_ids, closed_profile_count = sync_sketch_session_to_document(
+                        cad_document, session_id, entities, plane, sketch_label
+                    )
+                    sketch_part, draft_object_ids, closed_profile_count = finalize_sketch_session(
+                        cad_document, session_id, params.get("parent_plane_id")
+                    )
+                    # The serialized DAG must contain only hardened Draft nodes.
+                    serialized_part = cad_document.to_dict()["parts"][sketch_part.part_id]
+                    serialized_draft_objects = [
+                        feature for feature in serialized_part.get("features", [])
+                        if str(feature.get("type", "")).startswith("DRAFT_")
+                    ]
+                    if len(serialized_draft_objects) != len(draft_object_ids) or any(
+                        feature.get("parameters", {}).get("provisional")
+                        for feature in serialized_draft_objects
+                    ):
+                        raise SketchOperationError("The Draft Object DAG could not be hardened completely; no sketch was committed.")
+                    python_command = (
+                        "from src.core.sketch_ops import sync_sketch_session_to_document, finalize_sketch_session\n\n"
+                        f"sketch_entities = {entities!r}\n"
+                        f"sketch_plane = {sketch_part.params['sketch_plane']!r}\n"
+                        f"sketch_part, draft_object_ids, closed_profile_count = sync_sketch_session_to_document(\n"
+                        f"    cad_document, {session_id!r}, sketch_entities, sketch_plane, {sketch_label!r})\n"
+                        f"sketch_part, draft_object_ids, closed_profile_count = finalize_sketch_session(\n"
+                        f"    cad_document, {session_id!r}, {params.get('parent_plane_id')!r})\n"
+                    )
+                    _sketch_session_undo_before.pop(session_id, None)
+                else:
+                    # Backward compatibility for clients that still issue the
+                    # previous one-shot Finish Sketch request.
+                    sketch_part, draft_object_ids, closed_profile_count = commit_sketch_to_document(
+                        cad_document, entities, plane, sketch_label
+                    )
+                    python_command = (
+                        "from src.core.sketch_ops import commit_sketch_to_document\n\n"
+                        f"sketch_entities = {entities!r}\n"
+                        f"sketch_plane = {sketch_part.params['sketch_plane']!r}\n"
+                        f"sketch_part, draft_object_ids, closed_profile_count = commit_sketch_to_document(\n"
+                        f"    cad_document, sketch_entities, sketch_plane, {sketch_label!r})\n"
+                    )
+                    serialized_part = cad_document.to_dict()["parts"][sketch_part.part_id]
+                    serialized_draft_objects = [
+                        feature for feature in serialized_part.get("features", [])
+                        if str(feature.get("type", "")).startswith("DRAFT_")
+                    ]
+                    if len(serialized_draft_objects) != len(draft_object_ids):
+                        raise SketchOperationError(
+                            f"DAG verification failed: expected {len(draft_object_ids)} Draft Objects, "
+                            f"found {len(serialized_draft_objects)} in the serialized document."
+                        )
+            except (SketchOperationError, ValueError, TypeError, KeyError) as exc:
+                _restore_document_state(request_snapshot)
+                return jsonify({"status": "error", "error": f"Could not commit draft sketch: {exc}"}), 422
+            except Exception as exc:
+                _restore_document_state(request_snapshot)
+                app.logger.exception("Sketch commit failed")
+                return jsonify({"status": "error", "error": f"Sketch commit failed; no geometry was committed: {exc}"}), 422
+
+            _document_undo_stack.append(undo_snapshot)
+            if len(_document_undo_stack) > DOCUMENT_HISTORY_LIMIT:
+                _document_undo_stack.pop(0)
+            _document_redo_stack.clear()
+            v, idx_buf = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx_buf)
+            return jsonify(_document_response(
+                part_id=sketch_part.part_id,
+                sketch_name=sketch_part.name,
+                session_id=session_id or None,
+                draft_object_ids=draft_object_ids,
+                draft_object_count=len(draft_object_ids),
+                sketch_profile_count=closed_profile_count,
+                python_command=python_command,
+                metrics={"Draft Objects": len(draft_object_ids), "Closed Profiles": closed_profile_count},
+                message=(
+                    f"Committed {len(entities)} sketch entity/entities to {sketch_part.name}; "
+                    f"hardened {len(draft_object_ids)} Draft Objects in the feature DAG "
+                    f"({closed_profile_count} closed profile(s)). The sketch plane is hidden."
+                ),
+            ))
+
         center = plane.get("center") or [0.0, 0.0, 0.0]
         plane_name = str(plane.get("name") or "XY")
         angle_deg = float(plane.get("angle_deg", 0.0))
@@ -1404,7 +1630,7 @@ async def execute_toolbar_action():
             return jsonify({"status": "error", "error": f"Boolean {command} failed: {exc}"}), 422
 
     elif command and command.startswith("FEATURE_"):
-        target_pid = params.get("part_id")
+        target_pid = params.get("target_part_id") or params.get("part_id")
         if not target_pid and getattr(cad_document.selection, "primary_selection", None) is not None:
             target_pid = getattr(cad_document.selection.primary_selection, "parent_part_id", None)
         part = cad_document.parts.get(target_pid) if target_pid else None
@@ -1412,122 +1638,431 @@ async def execute_toolbar_action():
             return jsonify({"status": "error", "error": "Select a part or sketch first before committing a feature operation."}), 400
 
         from src.core.document import FeatureNode
-        _push_document_undo()
-        msg = f"{command} applied to {part.name}"
+        feature_undo_snapshot = _make_document_snapshot()
+        from src.core.feature_ops import (
+            FeatureOperationError, shape_from_part, apply_fillet,
+            apply_chamfer, apply_shell, apply_hole, apply_draft_angle,
+            tessellate_shape, shape_metrics,
+        )
 
-        if command == "FEATURE_EXTRUDE":
-            raw_dist = float(params.get("distance_mm", 50.0))
-            if part.mesh_type == "sketch":
-                dist = max(0.5, raw_dist)
-                # Convert sketch part into a solid extrusion
-                w, h, _ = part.dimensions_mm
-                solid_part = cad_document.add_part(
-                    name=f"{part.name}_Extrude",
-                    dimensions_mm=(max(w, 10.0), max(h, 10.0), dist),
-                    volume_cm3=(max(w, 10.0) * max(h, 10.0) * dist) / 1000.0,
-                    surface_area_cm2=2.0 * (w * h + w * dist + h * dist) / 100.0,
-                    mesh_type="box",
-                    params={"source_sketch": part.part_id, "extrude_distance_mm": dist},
-                    position_mm=[part.position_mm[0], part.position_mm[1], part.position_mm[2] + dist * 0.5],
+        msg = ""
+        feature_target = part
+        feature_shape = None
+        python_command = None
+        try:
+            if command == "FEATURE_LOFT" and params.get("edge_points"):
+                from src.core.feature_ops import surface_from_selected_edges
+                source_shape = shape_from_part(part, _part_occ_shapes.get(part.part_id))
+                feature_shape, surface_info = surface_from_selected_edges(
+                    source_shape, params.get("edge_points") or [],
+                    ruled=bool(params.get("ruled_surface", False)),
+                    solid=bool(params.get("solid", False)),
                 )
-                msg = f"Extruded sketch '{part.name}' by {dist:.1f} mm -> {solid_part.name}"
-                part = solid_part
-            else:
-                normal = params.get("face_normal") or [0.0, 0.0, 1.0]
-                nx, ny, nz = float(normal[0]), float(normal[1]), float(normal[2])
-                axis = max(range(3), key=lambda i: abs((nx, ny, nz)[i]))
-                sign = 1.0 if (nx, ny, nz)[axis] >= 0 else -1.0
-                axis_label = ("X", "Y", "Z")[axis]
+                interleaved, face_indices = tessellate_shape(feature_shape)
+                dims, volume, area, _center = shape_metrics(feature_shape)
+                loft_part = cad_document.add_part(
+                    name=f"EdgeLoft_{part.name}", dimensions_mm=dims,
+                    volume_cm3=volume, surface_area_cm2=area, mesh_type="imported_mesh",
+                    params={"feature_source": "FEATURE_LOFT", "source_part_id": part.part_id,
+                            "source_edge_points": params.get("edge_points") or [],
+                            "solid": bool(params.get("solid", False)),
+                            "ruled_surface": bool(params.get("ruled_surface", False)),
+                            "surface_info": surface_info},
+                    position_mm=[0.0, 0.0, 0.0],
+                )
+                loft_part.mesh_vertices = interleaved
+                loft_part.mesh_indices = face_indices
+                _part_occ_shapes[loft_part.part_id] = feature_shape
+                feature_target = loft_part
+                msg = f"Created {surface_info['result_kind'].replace('_', ' ')} from {surface_info['edge_count']} selected edge(s)."
+                python_command = (
+                    "from src.core.feature_ops import shape_from_part, surface_from_selected_edges, tessellate_shape\n\n"
+                    f"source_part = cad_document.parts[{part.part_id!r}]\n"
+                    "source_shape = shape_from_part(source_part, _part_occ_shapes.get(source_part.part_id))\n"
+                    f"result_shape, surface_info = surface_from_selected_edges(source_shape, {list(params.get('edge_points') or [])!r}, ruled={bool(params.get('ruled_surface', False))!r}, solid={bool(params.get('solid', False))!r})\n"
+                    "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                )
 
-                dims = list(part.dimensions_mm)
-                pos = list(part.position_mm)
-                old_dim = float(dims[axis])
-                new_dim = max(0.5, old_dim + raw_dist)
-                delta = new_dim - old_dim
+            elif command == "FEATURE_RULED_SURFACE":
+                from src.core.feature_ops import surface_from_selected_edges
+                source_shape = shape_from_part(part, _part_occ_shapes.get(part.part_id))
+                feature_shape, surface_info = surface_from_selected_edges(
+                    source_shape, params.get("edge_points") or [], ruled=True, solid=False
+                )
+                interleaved, face_indices = tessellate_shape(feature_shape)
+                dims, volume, area, _center = shape_metrics(feature_shape)
+                surface_part = cad_document.add_part(
+                    name=f"RuledSurface_{part.name}", dimensions_mm=dims,
+                    volume_cm3=0.0, surface_area_cm2=area, mesh_type="imported_mesh",
+                    params={"feature_source": "FEATURE_RULED_SURFACE", "source_part_id": part.part_id,
+                            "source_edge_points": params.get("edge_points") or [], "surface_info": surface_info},
+                    position_mm=[0.0, 0.0, 0.0],
+                )
+                surface_part.mesh_vertices = interleaved
+                surface_part.mesh_indices = face_indices
+                _part_occ_shapes[surface_part.part_id] = feature_shape
+                feature_target = surface_part
+                msg = f"Created a ruled surface from {surface_info['edge_count']} selected edge(s)."
+                python_command = (
+                    "from src.core.feature_ops import shape_from_part, surface_from_selected_edges, tessellate_shape\n\n"
+                    f"source_part = cad_document.parts[{part.part_id!r}]\n"
+                    "source_shape = shape_from_part(source_part, _part_occ_shapes.get(source_part.part_id))\n"
+                    f"result_shape, surface_info = surface_from_selected_edges(source_shape, {list(params.get('edge_points') or [])!r}, ruled=True, solid=False)\n"
+                    "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                )
 
-                dims[axis] = new_dim
-                pos[axis] = float(pos[axis]) + sign * delta * 0.5
-                part.dimensions_mm = (dims[0], dims[1], dims[2])
-                part.position_mm = pos
-                part.volume_cm3 = (dims[0] * dims[1] * dims[2]) / 1000.0
-                part.surface_area_cm2 = 2.0 * (dims[0] * dims[1] + dims[0] * dims[2] + dims[1] * dims[2]) / 100.0
-                msg = f"Extruded '{part.name}' {delta:+.1f} mm on {'+' if sign > 0 else '-'}{axis_label} face"
-        elif command == "FEATURE_HOLE":
-            dia = max(1.0, float(params.get("diameter_mm", 20.0)))
-            depth = max(1.0, float(params.get("depth_mm", part.dimensions_mm[2] + 20.0)))
-            try:
-                from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
-                from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
-                from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
-                from OCP.BRepMesh import BRepMesh_IncrementalMesh
-                from OCP.BRep import BRep_Tool
-                from OCP.TopExp import TopExp_Explorer
-                from OCP.TopAbs import TopAbs_FACE
-                from OCP.TopLoc import TopLoc_Location
-                from OCP.TopoDS import TopoDS
-                from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
-                def _cut_hole():
-                    if part.part_id in _part_occ_shapes:
-                        base_s = _part_occ_shapes[part.part_id]
-                    else:
-                        w, h, d = [max(1.0, float(x) * float(s)) for x, s in zip(part.dimensions_mm, part.scale)]
-                        base_s = BRepPrimAPI_MakeBox(gp_Pnt(-w * 0.5, -h * 0.5, -d * 0.5), w, h, d).Shape()
-                        tr = gp_Trsf(); tr.SetTranslation(gp_Vec(*part.position_mm))
-                        base_s = BRepBuilderAPI_Transform(base_s, tr, True).Shape()
-                    hole_s = BRepPrimAPI_MakeCylinder(dia * 0.5, depth).Shape()
-                    htr = gp_Trsf(); htr.SetTranslation(gp_Vec(part.position_mm[0], part.position_mm[1], part.position_mm[2] - depth * 0.5))
-                    hole_s = BRepBuilderAPI_Transform(hole_s, htr, True).Shape()
-                    op = BRepAlgoAPI_Cut(base_s, hole_s); op.Build(); out_s = op.Shape()
-                    BRepMesh_IncrementalMesh(out_s, 0.5, False, 0.5, True)
-                    vl, fl, vo = [], [], 0
-                    fe = TopExp_Explorer(out_s, TopAbs_FACE)
-                    while fe.More():
-                        face = TopoDS.Face_s(fe.Current()) if hasattr(TopoDS, "Face_s") else TopoDS.Face(fe.Current())
-                        loc = TopLoc_Location()
-                        tri = BRep_Tool.Triangulation_s(face, loc) if hasattr(BRep_Tool, "Triangulation_s") else BRep_Tool.Triangulation(face, loc)
-                        if tri is not None and tri.NbTriangles() > 0:
-                            trsf = loc.Transformation()
-                            for ni in range(1, tri.NbNodes() + 1):
-                                pt = tri.Node(ni).Transformed(trsf); vl.append((pt.X(), pt.Y(), pt.Z()))
-                            for ti in range(1, tri.NbTriangles() + 1):
-                                n1, n2, n3 = tri.Triangle(ti).Get(); fl.append((vo + n1 - 1, vo + n2 - 1, vo + n3 - 1))
-                            vo += tri.NbNodes()
-                        fe.Next()
-                    pos = np.asarray(vl, dtype=np.float32); faces = np.asarray(fl, dtype=np.uint32)
-                    fn = np.cross(pos[faces[:, 1]] - pos[faces[:, 0]], pos[faces[:, 2]] - pos[faces[:, 0]])
-                    vn = np.zeros_like(pos, dtype=np.float32)
-                    np.add.at(vn, faces[:, 0], fn); np.add.at(vn, faces[:, 1], fn); np.add.at(vn, faces[:, 2], fn)
-                    ln = np.linalg.norm(vn, axis=1, keepdims=True)
-                    vn = np.divide(vn, np.where(ln > 1e-8, ln, 1.0)).astype(np.float32)
-                    uv = np.zeros((len(pos), 2), dtype=np.float32)
-                    return out_s, np.hstack([pos, vn, uv]).astype(np.float32), faces.reshape(-1)
-                out_s, inter, fidx = await asyncio.to_thread(_cut_hole)
-                _part_occ_shapes[part.part_id] = out_s
-                part.mesh_vertices = inter
-                part.mesh_indices = fidx
+            elif command == "FEATURE_LOFT":
+                from src.core.sketch_ops import loft_sketch_profiles, SketchOperationError
+                section_ids = [str(value) for value in (params.get("section_sketch_ids") or [])]
+                section_parts = [cad_document.parts.get(value) for value in section_ids]
+                if len(section_parts) < 2 or any(
+                    sketch is None or sketch.mesh_type != "sketch" or not sketch.params.get("is_parametric_sketch")
+                    for sketch in section_parts
+                ):
+                    raise SketchOperationError("Loft requires two or more committed Sketch Parts. Multi-select the section sketches in the Feature History & DAG before starting Loft.")
+                if len({sketch.part_id for sketch in section_parts}) != len(section_parts):
+                    raise SketchOperationError("Loft section sketches must be unique and ordered from first section to last section.")
+                feature_shape, profile_count = loft_sketch_profiles(
+                    section_parts,
+                    solid=bool(params.get("solid", True)),
+                    ruled=bool(params.get("ruled_surface", False)),
+                )
+                interleaved, face_indices = tessellate_shape(feature_shape)
+                dims, volume, area, _center = shape_metrics(feature_shape)
+                loft_part = cad_document.add_part(
+                    name=f"Loft_{section_parts[0].name}", dimensions_mm=dims,
+                    volume_cm3=volume, surface_area_cm2=area, mesh_type="imported_mesh",
+                    params={"feature_source": "FEATURE_LOFT", "section_sketch_ids": section_ids,
+                              "solid": bool(params.get("solid", True)),
+                              "ruled_surface": bool(params.get("ruled_surface", False))},
+                    position_mm=[0.0, 0.0, 0.0],
+                )
+                loft_part.mesh_vertices = interleaved
+                loft_part.mesh_indices = face_indices
+                _part_occ_shapes[loft_part.part_id] = feature_shape
+                feature_target = loft_part
+                msg = f"Created an exact {'solid' if params.get('solid', True) else 'surface'} loft through {profile_count} sketch sections."
+                python_command = (
+                    "from src.core.sketch_ops import loft_sketch_profiles\n"
+                    "from src.core.feature_ops import tessellate_shape\n\n"
+                    f"section_sketches = [cad_document.parts[{sid!r}] for sid in {section_ids!r}]\n"
+                    f"result_shape, section_count = loft_sketch_profiles(section_sketches, solid={bool(params.get('solid', True))!r}, ruled={bool(params.get('ruled_surface', False))!r})\n"
+                    "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                )
+
+            elif command == "FEATURE_SWEEP":
+                from src.core.sketch_ops import sweep_sketch_profile, SketchOperationError
+                profile_id = str(params.get("profile_sketch_id") or "")
+                path_id = str(params.get("path_sketch_id") or "")
+                profile_sketch = cad_document.parts.get(profile_id)
+                path_sketch = cad_document.parts.get(path_id)
+                if not profile_sketch or not path_sketch:
+                    raise SketchOperationError("Sweep requires one profile sketch and one open guide-path sketch. Choose both in the Sweep panel.")
+                if profile_id == path_id:
+                    raise SketchOperationError("Sweep profile and guide path must be separate sketches.")
+                feature_shape = sweep_sketch_profile(
+                    profile_sketch, path_sketch,
+                    twist_angle_deg=float(params.get("twist_angle_deg", 0.0)),
+                )
+                interleaved, face_indices = tessellate_shape(feature_shape)
+                dims, volume, area, _center = shape_metrics(feature_shape)
+                sweep_part = cad_document.add_part(
+                    name=f"Sweep_{profile_sketch.name}", dimensions_mm=dims,
+                    volume_cm3=volume, surface_area_cm2=area, mesh_type="imported_mesh",
+                    params={"feature_source": "FEATURE_SWEEP", "profile_sketch_id": profile_id,
+                              "path_sketch_id": path_id,
+                              "twist_angle_deg": float(params.get("twist_angle_deg", 0.0))},
+                    position_mm=[0.0, 0.0, 0.0],
+                )
+                sweep_part.mesh_vertices = interleaved
+                sweep_part.mesh_indices = face_indices
+                _part_occ_shapes[sweep_part.part_id] = feature_shape
+                feature_target = sweep_part
+                msg = f"Swept the closed profile from {profile_sketch.name} along the guide in {path_sketch.name}."
+                python_command = (
+                    "from src.core.sketch_ops import sweep_sketch_profile\n"
+                    "from src.core.feature_ops import tessellate_shape\n\n"
+                    f"profile_sketch = cad_document.parts[{profile_id!r}]\n"
+                    f"path_sketch = cad_document.parts[{path_id!r}]\n"
+                    f"result_shape = sweep_sketch_profile(profile_sketch, path_sketch, twist_angle_deg={float(params.get('twist_angle_deg', 0.0))!r})\n"
+                    "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                )
+
+            elif command == "FEATURE_POCKET":
+                from src.core.sketch_ops import pocket_sketch_profiles, SketchOperationError, _entity_path
+                sketch_id = str(params.get("sketch_id") or "")
+                sketch_part = cad_document.parts.get(sketch_id)
+                if not sketch_part or sketch_part.mesh_type != "sketch" or not sketch_part.params.get("is_parametric_sketch"):
+                    raise SketchOperationError("Choose a committed parametric sketch from the Profile Sketch list.")
+                entities = list(sketch_part.params.get("sketch_entities_uv") or [])
+                plane = sketch_part.params.get("sketch_plane") or {}
+                requested_ids = set(params.get("draft_object_ids") or [])
+                if requested_ids:
+                    draft_nodes = [
+                        node for node in sketch_part.feature_dag.nodes.values()
+                        if node.feature_type.startswith("DRAFT_") and node.feature_id in requested_ids
+                    ]
+                    if len(draft_nodes) != len(requested_ids):
+                        raise SketchOperationError("One or more selected Draft Objects no longer exist in this sketch.")
+                    entity_indexes = {int(node.parameters.get("entity_index", -1)) for node in draft_nodes}
+                    entities = [entity for index, entity in enumerate(entities) if index in entity_indexes]
+                closed_entities = []
+                for entity in entities:
+                    _path, is_closed = _entity_path(entity)
+                    if is_closed and str(entity.get("kind", "")).upper() in ("RECT", "SQUARE", "CIRCLE", "POLYLINE", "POLYGON"):
+                        closed_entities.append(entity)
+                if not closed_entities:
+                    raise SketchOperationError("The selected sketch has no closed Draft Object profiles. Create a circle, square, rectangle or closed polygon first.")
+                body_shape = shape_from_part(part, _part_occ_shapes.get(part.part_id))
+                feature_shape, removed_volume_mm3 = pocket_sketch_profiles(
+                    body_shape,
+                    closed_entities,
+                    plane,
+                    depth_mm=float(params.get("depth_mm", 30.0)),
+                    through_all=bool(params.get("through_all", False)),
+                    reverse_direction=bool(params.get("reverse_direction", False)),
+                )
+                interleaved, face_indices = tessellate_shape(feature_shape)
+                dims, volume, area, _center = shape_metrics(feature_shape)
+                part.mesh_vertices = interleaved
+                part.mesh_indices = face_indices
                 part.mesh_type = "imported_mesh"
-                msg = f"Cut Ø{dia:.1f} mm × {depth:.1f} mm hole in '{part.name}'"
-            except Exception as exc:
-                msg = f"Recorded hole Ø{dia:.1f} mm on '{part.name}' (OCP note: {exc})"
-        elif command == "FEATURE_FILLET":
-            rad = max(0.5, float(params.get("radius_mm", 10.0)))
-            part.params["fillet_radius_mm"] = rad
-            msg = f"Recorded {rad:.1f} mm Fillet feature on '{part.name}'"
-        elif command == "FEATURE_CHAMFER":
-            dist = max(0.5, float(params.get("distance_mm", 5.0)))
-            part.params["chamfer_dist_mm"] = dist
-            msg = f"Recorded {dist:.1f} mm Chamfer feature on '{part.name}'"
-        elif command == "FEATURE_SHELL":
-            thk = max(0.5, float(params.get("thickness_mm", 3.0)))
-            part.params["shell_thickness_mm"] = thk
-            msg = f"Recorded {thk:.1f} mm Shell feature on '{part.name}'"
-        elif command == "FEATURE_REVOLVE":
-            ang = float(params.get("angle_deg", 360.0))
-            part.rotation_deg[2] = (part.rotation_deg[2] + ang) % 360.0
-            msg = f"Revolved '{part.name}' by {ang:.1f}°"
+                part.dimensions_mm = dims
+                part.volume_cm3 = volume
+                part.surface_area_cm2 = area
+                part.position_mm = [0.0, 0.0, 0.0]
+                part.rotation_deg = [0.0, 0.0, 0.0]
+                part.scale = [1.0, 1.0, 1.0]
+                part.params["last_feature_command"] = command
+                part.params["last_pocket_sketch_id"] = sketch_id
+                _part_occ_shapes[part.part_id] = feature_shape
+                feature_target = part
+                depth_label = "through all" if bool(params.get("through_all", False)) else f"{float(params.get('depth_mm', 30.0)):.2f} mm deep"
+                msg = (
+                    f"Pocket cut {len(closed_entities)} closed profile(s) from {sketch_part.name} "
+                    f"into {part.name} ({depth_label}); removed {removed_volume_mm3:.3f} mm³."
+                )
+                python_command = (
+                    "from src.core.feature_ops import shape_from_part, tessellate_shape\n"
+                    "from src.core.sketch_ops import pocket_sketch_profiles\n\n"
+                    f"body_part = cad_document.parts[{part.part_id!r}]\n"
+                    f"sketch_part = cad_document.parts[{sketch_part.part_id!r}]\n"
+                    "body_shape = shape_from_part(body_part, _part_occ_shapes.get(body_part.part_id))\n"
+                    "profile_entities = sketch_part.params['sketch_entities_uv']\n"
+                    f"draft_object_ids = {list(params.get('draft_object_ids') or [])!r}\n"
+                    "if draft_object_ids:\n"
+                    "    draft_nodes = [n for n in sketch_part.feature_dag.nodes.values() if n.feature_id in draft_object_ids]\n"
+                    "    indexes = {int(n.parameters['entity_index']) for n in draft_nodes}\n"
+                    "    profile_entities = [e for i, e in enumerate(profile_entities) if i in indexes]\n"
+                    "result_shape, removed_volume_mm3 = pocket_sketch_profiles(\n"
+                    "    body_shape, profile_entities, sketch_part.params['sketch_plane'],\n"
+                    f"    depth_mm={float(params.get('depth_mm', 30.0))!r}, "
+                    f"through_all={bool(params.get('through_all', False))!r}, "
+                    f"reverse_direction={bool(params.get('reverse_direction', False))!r})\n"
+                    "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                )
 
-        part.feature_dag.add_feature(FeatureNode(
-            feature_id=f"{part.part_id}_{command.lower()}_{len(part.feature_dag.nodes)+1}",
+            elif command == "FEATURE_EXTRUDE":
+                raw_dist = float(params.get("distance_mm", 50.0))
+                if part.mesh_type == "sketch" and part.params.get("sketch_entities_uv"):
+                    from src.core.sketch_ops import extrude_committed_sketch, SketchOperationError
+                    selected_draft_ids = [str(value) for value in (params.get("draft_object_ids") or [])]
+                    feature_shape = extrude_committed_sketch(part, raw_dist, selected_draft_ids)
+                    interleaved, face_indices = tessellate_shape(feature_shape)
+                    dims, volume, area, center = shape_metrics(feature_shape)
+                    solid_part = cad_document.add_part(
+                        name=f"{part.name}_Extrude",
+                        dimensions_mm=dims,
+                        volume_cm3=volume,
+                        surface_area_cm2=area,
+                        mesh_type="imported_mesh",
+                        params={
+                            "source_sketch": part.part_id,
+                            "source_draft_object_ids": selected_draft_ids,
+                            "extrude_distance_mm": raw_dist,
+                            "feature_source": "SKETCH_PROFILE",
+                        },
+                        position_mm=[0.0, 0.0, 0.0],
+                    )
+                    solid_part.mesh_vertices = interleaved
+                    solid_part.mesh_indices = face_indices
+                    solid_part.scale = [1.0, 1.0, 1.0]
+                    solid_part.rotation_deg = [0.0, 0.0, 0.0]
+                    _part_occ_shapes[solid_part.part_id] = feature_shape
+                    profile_label = (
+                        f"{len(selected_draft_ids)} selected Draft Object profile(s)"
+                        if selected_draft_ids else "all closed sketch profiles"
+                    )
+                    msg = f"Extruded {profile_label} from {part.name} by {raw_dist:+.1f} mm into exact B-Rep geometry."
+                    feature_target = solid_part
+                    python_command = (
+                        "from src.core.sketch_ops import extrude_committed_sketch\n"
+                        "from src.core.feature_ops import tessellate_shape\n\n"
+                        f"sketch_part = cad_document.parts[{part.part_id!r}]\n"
+                        f"draft_object_ids = {selected_draft_ids!r}\n"
+                        "result_shape = extrude_committed_sketch(\n"
+                        "    sketch_part,\n"
+                        f"    {raw_dist!r},\n"
+                        "    selected_draft_object_ids=draft_object_ids)\n"
+                        "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                    )
+                elif part.mesh_type == "sketch":
+                    # Compatibility for older saved sketch objects which predate UV profile persistence.
+                    dist = max(0.5, raw_dist)
+                    w, h, _ = part.dimensions_mm
+                    solid_part = cad_document.add_part(
+                        name=f"{part.name}_Extrude",
+                        dimensions_mm=(max(w, 10.0), max(h, 10.0), dist),
+                        volume_cm3=(max(w, 10.0) * max(h, 10.0) * dist) / 1000.0,
+                        surface_area_cm2=2.0 * (w * h + w * dist + h * dist) / 100.0,
+                        mesh_type="box",
+                        params={"source_sketch": part.part_id, "extrude_distance_mm": dist},
+                        position_mm=[part.position_mm[0], part.position_mm[1], part.position_mm[2] + dist * 0.5],
+                    )
+                    msg = f"Extruded legacy sketch '{part.name}' by {dist:.1f} mm -> {solid_part.name}"
+                    feature_target = solid_part
+                else:
+                    # Preserve the currently validated Extrude workflow for non-sketch selections.
+                    normal = params.get("face_normal") or [0.0, 0.0, 1.0]
+                    nx, ny, nz = float(normal[0]), float(normal[1]), float(normal[2])
+                    axis = max(range(3), key=lambda i: abs((nx, ny, nz)[i]))
+                    sign = 1.0 if (nx, ny, nz)[axis] >= 0 else -1.0
+                    axis_label = ("X", "Y", "Z")[axis]
+                    dims = list(part.dimensions_mm)
+                    pos = list(part.position_mm)
+                    old_dim = float(dims[axis])
+                    new_dim = max(0.5, old_dim + raw_dist)
+                    delta = new_dim - old_dim
+                    dims[axis] = new_dim
+                    pos[axis] = float(pos[axis]) + sign * delta * 0.5
+                    part.dimensions_mm = (dims[0], dims[1], dims[2])
+                    part.position_mm = pos
+                    part.volume_cm3 = (dims[0] * dims[1] * dims[2]) / 1000.0
+                    part.surface_area_cm2 = 2.0 * (dims[0] * dims[1] + dims[0] * dims[2] + dims[1] * dims[2]) / 100.0
+                    msg = f"Extruded '{part.name}' {delta:+.1f} mm on {'+' if sign > 0 else '-'}{axis_label} face"
+
+            elif command in ("FEATURE_FILLET", "FEATURE_CHAMFER", "FEATURE_HOLE", "FEATURE_SHELL", "FEATURE_DRAFT"):
+                feature_shape = shape_from_part(part, _part_occ_shapes.get(part.part_id))
+                if command == "FEATURE_FILLET":
+                    feature_shape, edge_count = apply_fillet(
+                        feature_shape, params.get("edge_points") or [], float(params.get("radius_mm", 2.0))
+                    )
+                    msg = f"Applied {float(params.get('radius_mm', 2.0)):.2f} mm fillet to {edge_count} selected edge(s) on {part.name}."
+                    python_command = (
+                        "from src.core.feature_ops import shape_from_part, apply_fillet, tessellate_shape\n\n"
+                        f"body_part = cad_document.parts[{part.part_id!r}]\n"
+                        "body_shape = shape_from_part(body_part, _part_occ_shapes.get(body_part.part_id))\n"
+                        "result_shape, selected_edges = apply_fillet(\n"
+                        "    body_shape, " + repr(params.get("edge_points") or []) + ", "
+                        f"    radius_mm={float(params.get('radius_mm', 2.0))!r})\n"
+                        "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                    )
+                elif command == "FEATURE_CHAMFER":
+                    feature_shape, edge_count = apply_chamfer(
+                        feature_shape, params.get("edge_points") or [], float(params.get("distance_mm", 1.0))
+                    )
+                    msg = f"Applied {float(params.get('distance_mm', 1.0)):.2f} mm chamfer to {edge_count} selected edge(s) on {part.name}."
+                    python_command = (
+                        "from src.core.feature_ops import shape_from_part, apply_chamfer, tessellate_shape\n\n"
+                        f"body_part = cad_document.parts[{part.part_id!r}]\n"
+                        "body_shape = shape_from_part(body_part, _part_occ_shapes.get(body_part.part_id))\n"
+                        "result_shape, selected_edges = apply_chamfer(\n"
+                        "    body_shape, " + repr(params.get("edge_points") or []) + ", "
+                        f"    distance_mm={float(params.get('distance_mm', 1.0))!r})\n"
+                        "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                    )
+                elif command == "FEATURE_SHELL":
+                    feature_shape = apply_shell(
+                        feature_shape, params.get("face_point") or [], float(params.get("thickness_mm", 2.0))
+                    )
+                    msg = f"Shelled {part.name} with {float(params.get('thickness_mm', 2.0)):.2f} mm walls and opened the selected face."
+                    python_command = (
+                        "from src.core.feature_ops import shape_from_part, apply_shell, tessellate_shape\n\n"
+                        f"body_part = cad_document.parts[{part.part_id!r}]\n"
+                        "body_shape = shape_from_part(body_part, _part_occ_shapes.get(body_part.part_id))\n"
+                        "result_shape = apply_shell(\n"
+                        "    body_shape, " + repr(params.get("face_point") or []) + ", "
+                        f"    thickness_mm={float(params.get('thickness_mm', 2.0))!r})\n"
+                        "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                    )
+                elif command == "FEATURE_DRAFT":
+                    feature_shape = apply_draft_angle(
+                        feature_shape,
+                        params.get("face_point") or [],
+                        float(params.get("draft_angle_deg", 2.0)),
+                        str(params.get("pull_direction") or "+Z"),
+                    )
+                    msg = f"Applied {float(params.get('draft_angle_deg', 2.0)):.2f}° mold draft to the selected face of {part.name}."
+                    python_command = (
+                        "from src.core.feature_ops import shape_from_part, apply_draft_angle, tessellate_shape\n\n"
+                        f"body_part = cad_document.parts[{part.part_id!r}]\n"
+                        "body_shape = shape_from_part(body_part, _part_occ_shapes.get(body_part.part_id))\n"
+                        "result_shape = apply_draft_angle(\n"
+                        "    body_shape, " + repr(params.get("face_point") or []) + ", "
+                        f"    angle_deg={float(params.get('draft_angle_deg', 2.0))!r}, pull_direction={str(params.get('pull_direction') or '+Z')!r})\n"
+                        "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                    )
+                else:
+                    feature_shape = apply_hole(
+                        feature_shape,
+                        params.get("face_point") or [],
+                        params.get("face_normal") or [],
+                        float(params.get("diameter_mm", 6.0)),
+                        float(params.get("depth_mm", 30.0)),
+                        bool(params.get("through_all", False)),
+                    )
+                    depth_label = "through all" if bool(params.get("through_all", False)) else f"depth {float(params.get('depth_mm', 30.0)):.2f} mm"
+                    msg = f"Cut Ø{float(params.get('diameter_mm', 6.0)):.2f} mm hole in {part.name} ({depth_label})."
+                    python_command = (
+                        "from src.core.feature_ops import shape_from_part, apply_hole, tessellate_shape\n\n"
+                        f"body_part = cad_document.parts[{part.part_id!r}]\n"
+                        "body_shape = shape_from_part(body_part, _part_occ_shapes.get(body_part.part_id))\n"
+                        "result_shape = apply_hole(\n"
+                        "    body_shape, " + repr(params.get("face_point") or []) + ", "
+                        "    " + repr(params.get("face_normal") or []) + ", "
+                        f"    diameter_mm={float(params.get('diameter_mm', 6.0))!r}, "
+                        f"depth_mm={float(params.get('depth_mm', 30.0))!r}, "
+                        f"through_all={bool(params.get('through_all', False))!r})\n"
+                        "result_vertices, result_indices = tessellate_shape(result_shape)\n"
+                    )
+
+                interleaved, face_indices = tessellate_shape(feature_shape)
+                dims, volume, area, _center = shape_metrics(feature_shape)
+                # Store the tessellation in world coordinates and clear the part transform;
+                # the retained OCC shape remains authoritative for later B-Rep operations/export.
+                part.mesh_vertices = interleaved
+                part.mesh_indices = face_indices
+                part.mesh_type = "imported_mesh"
+                part.dimensions_mm = dims
+                part.volume_cm3 = volume
+                part.surface_area_cm2 = area
+                part.position_mm = [0.0, 0.0, 0.0]
+                part.rotation_deg = [0.0, 0.0, 0.0]
+                part.scale = [1.0, 1.0, 1.0]
+                part.params["last_feature_command"] = command
+                _part_occ_shapes[part.part_id] = feature_shape
+
+            elif command == "FEATURE_REVOLVE":
+                # Kept for compatibility, but this legacy action is not an OCC revolve.
+                return jsonify({"status": "error", "error": "Revolve is not yet a true profile-based B-Rep feature. Use a closed sketch profile and the dedicated Revolve implementation when available."}), 501
+            else:
+                return jsonify({"status": "error", "error": f"{command} has no verified B-Rep executor yet; no geometry was changed."}), 501
+
+        except (FeatureOperationError, ValueError, TypeError) as exc:
+            _restore_document_state(feature_undo_snapshot)
+            app.logger.info("Feature %s rejected: %s", command, exc)
+            return jsonify({"status": "error", "error": str(exc)}), 422
+        except Exception as exc:
+            _restore_document_state(feature_undo_snapshot)
+            app.logger.exception("Feature %s failed", command)
+            return jsonify({"status": "error", "error": f"{command} failed; the original geometry was left unchanged: {exc}"}), 422
+
+        _document_undo_stack.append(feature_undo_snapshot)
+        if len(_document_undo_stack) > DOCUMENT_HISTORY_LIMIT:
+            _document_undo_stack.pop(0)
+        _document_redo_stack.clear()
+        feature_target.feature_dag.add_feature(FeatureNode(
+            feature_id=f"{feature_target.part_id}_{command.lower()}_{len(feature_target.feature_dag.nodes)+1}",
             name=command.replace("FEATURE_", "").title(),
             feature_type=command,
             parameters=dict(params),
@@ -1535,7 +2070,15 @@ async def execute_toolbar_action():
         cad_document.mutate_sequence()
         v, idx_buf = cad_document.get_combined_geometry()
         await stream_server.broadcast_geometry(v, idx_buf)
-        return jsonify(_document_response(modified_part_id=part.part_id, message=msg))
+        return jsonify(_document_response(
+            part_id=feature_target.part_id,
+            modified_part_id=feature_target.part_id,
+            message=msg,
+            feature_command=command,
+            brep_committed=feature_shape is not None,
+            python_command=python_command,
+            metrics=({"Profiles cut": len(closed_entities), "Material removed (mm³)": round(removed_volume_mm3, 3)} if command == "FEATURE_POCKET" else None),
+        ))
 
     elif command == "PROPERTY_UPDATE":
         target_pid = params.get("part_id")
@@ -1740,79 +2283,104 @@ async def execute_toolbar_action():
         await stream_server.broadcast_geometry(v, idx)
         return jsonify(_document_response(part_id=created[-1] if created else part.part_id, message=f"Created circular pattern ({count} instances over {total_deg:.0f} deg)"))
 
-    elif command in ("FEATURE_LOFT", "FEATURE_SWEEP", "FEATURE_DRAFT", "FEAT_XSECTION"):
+    elif command == "FEAT_XSECTION":
+        import math
+        from src.core.document import FeatureNode
+        from src.core.feature_ops import (
+            FeatureOperationError, shape_from_part, extract_cross_sections,
+        )
         target_pid = params.get("part_id")
         part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
         if not part:
-            return jsonify({"status": "error", "error": f"Select a part first to apply {command}."}), 400
-        _push_document_undo()
-        from src.core.document import FeatureNode
-        if command == "FEATURE_LOFT":
-            is_solid = bool(params.get("solid", True))
-            ruled = bool(params.get("ruled_surface", False))
-            w, h, d = part.dimensions_mm
-            new_part = cad_document.add_part(
-                name=f"Loft_{part.name}",
-                dimensions_mm=(w, h * 1.4, d * 0.7),
-                volume_cm3=(w * h * 1.4 * d * 0.55) / 1000.0,
-                surface_area_cm2=(w * h * 2.0) / 100.0,
-                mesh_type="cone",
-                params={"bottom_radius_mm": max(w, d) * 0.5, "top_radius_mm": max(w, d) * (0.30 if ruled else 0.22), "height_mm": h * 1.4, "solid": is_solid, "ruled_surface": ruled, "color_hex": "#38bdf8"},
-                position_mm=[part.position_mm[0] + w * 1.2, part.position_mm[1], part.position_mm[2]],
+            return jsonify({"status": "error", "error": "No part available for cross-section inspection."}), 400
+        axis = str(params.get("plane_axis") or "Z").upper()
+        if axis not in ("X", "Y", "Z"):
+            return jsonify({"status": "error", "error": "Cross-section axis must be X, Y or Z."}), 422
+        start_mm = float(params.get("start_offset_mm", params.get("clip_offset_mm", 0.0)))
+        count_n = int(round(float(params.get("section_count", 1))))
+        spacing_mm = float(params.get("spacing_mm", 25.4))
+        end_mm_raw = params.get("end_offset_mm", None)
+        end_mm = float(end_mm_raw) if end_mm_raw is not None and str(end_mm_raw) != "" else None
+        spacing_mode = str(params.get("spacing_mode") or "Start + N + Spacing")
+        samples = int(round(float(params.get("samples_per_edge", 16))))
+        if not math.isfinite(start_mm) or not math.isfinite(spacing_mm):
+            return jsonify({"status": "error", "error": "Cross-section offsets and spacing must be finite."}), 422
+        try:
+            shape = shape_from_part(part, _part_occ_shapes.get(part.part_id))
+            slices = extract_cross_sections(
+                shape,
+                axis=axis,
+                start_offset_mm=start_mm,
+                count=count_n,
+                spacing_mm=spacing_mm,
+                end_offset_mm=end_mm,
+                spacing_mode=spacing_mode,
+                samples_per_edge=samples,
             )
-            msg = f"Created {'Solid' if is_solid else 'Surface'} Loft from {part.name}"
-            cad_document.mutate_sequence()
-            v, idx = cad_document.get_combined_geometry()
-            await stream_server.broadcast_geometry(v, idx)
-            return jsonify(_document_response(part_id=new_part.part_id, message=msg))
-        elif command == "FEATURE_SWEEP":
-            twist = float(params.get("twist_angle_deg", 0.0))
-            w, h, d = part.dimensions_mm
-            new_part = cad_document.add_part(
-                name=f"Sweep_{part.name}",
-                dimensions_mm=(w * 1.3, h * 0.9, d * 1.3),
-                volume_cm3=(w * h * d * 0.85) / 1000.0,
-                surface_area_cm2=(w * h * 2.4) / 100.0,
-                mesh_type="torus",
-                params={"major_radius_mm": max(60.0, max(w, d) * 0.55), "minor_radius_mm": max(12.0, min(w, d) * 0.14), "twist_angle_deg": twist, "color_hex": "#a78bfa"},
-                position_mm=[part.position_mm[0] + w * 1.3, part.position_mm[1], part.position_mm[2]],
-            )
-            msg = f"Created Sweep profile (twist {twist:.1f} deg) from {part.name}"
-            cad_document.mutate_sequence()
-            v, idx = cad_document.get_combined_geometry()
-            await stream_server.broadcast_geometry(v, idx)
-            return jsonify(_document_response(part_id=new_part.part_id, message=msg))
-        elif command == "FEATURE_DRAFT":
-            ang = float(params.get("draft_angle_deg", 3.0))
-            pull = str(params.get("pull_direction") or "Z")
-            taper = max(0.55, 1.0 - math.tan(math.radians(min(30.0, abs(ang)))))
-            part.scale = [part.scale[0] * (taper if pull == "X" else 1.0), part.scale[1] * (taper if pull == "Y" else 1.0), part.scale[2]]
-            part.params["draft_angle_deg"] = ang
-            part.params["pull_direction"] = pull
+        except FeatureOperationError as exc:
+            return jsonify({"status": "error", "error": str(exc)}), 422
+        except Exception as exc:
+            return jsonify({"status": "error", "error": f"Cross-section extraction failed: {exc}"}), 500
+
+        xsec_id = f"{part.part_id}_xsec_{len(part.feature_dag.nodes)+1}"
+        total_edges = sum(s["edge_count"] for s in slices)
+        part.params["xsection_axis"] = axis
+        part.params["xsection_offset_mm"] = start_mm
+        part.params["xsection_count"] = len(slices)
+        part.params["cross_sections"] = slices
+
+        part.feature_dag.add_feature(FeatureNode(
+            feature_id=xsec_id,
+            name=f"Cross-Sections ({axis}, N={len(slices)}, {total_edges} edges)",
+            feature_type="FEAT_XSECTION",
+            parameters={
+                "plane_axis": axis,
+                "spacing_mode": spacing_mode,
+                "start_offset_mm": start_mm,
+                "section_count": len(slices),
+                "spacing_mm": spacing_mm,
+                "end_offset_mm": end_mm,
+                "edge_count": total_edges,
+            },
+        ))
+        for sl in slices:
+            slice_id = f"{xsec_id}_s{sl['index']}"
+            off_in = sl["offset_mm"] / 25.4
             part.feature_dag.add_feature(FeatureNode(
-                feature_id=f"{part.part_id}_draft_{len(part.feature_dag.nodes)+1}",
-                name=f"Draft ({ang:.1f} deg, {pull})",
-                feature_type="FEATURE_DRAFT",
-                parameters={"draft_angle_deg": ang, "pull_direction": pull},
+                feature_id=slice_id,
+                name=f"Section {sl['index']} @ {off_in:.3f} in [{sl['offset_mm']:.1f} mm] ({sl['edge_count']} edges)",
+                feature_type="SECTION_SLICE",
+                parameters={
+                    "parent_feature_id": xsec_id,
+                    "axis": sl["axis"],
+                    "offset_mm": sl["offset_mm"],
+                    "edge_count": sl["edge_count"],
+                    "total_length_mm": sl["total_length_mm"],
+                },
+                dependencies=[xsec_id],
             ))
-            cad_document.mutate_sequence()
-            v, idx = cad_document.get_combined_geometry()
-            await stream_server.broadcast_geometry(v, idx)
-            return jsonify(_document_response(modified_part_id=part.part_id, message=f"Applied {ang:.1f} deg draft along {pull} axis to {part.name}"))
-        elif command == "FEAT_XSECTION":
-            axis = str(params.get("plane_axis") or "X").upper()
-            offset = float(params.get("clip_offset_mm", 0.0))
-            part.params["xsection_axis"] = axis
-            part.params["xsection_offset_mm"] = offset
-            part.params["opacity"] = min(0.65, float(part.params.get("opacity", 1.0)))
-            part.feature_dag.add_feature(FeatureNode(
-                feature_id=f"{part.part_id}_xsec_{len(part.feature_dag.nodes)+1}",
-                name=f"Cross-Section ({axis} @ {offset:.1f}mm)",
-                feature_type="FEAT_XSECTION",
-                parameters={"plane_axis": axis, "clip_offset_mm": offset},
-            ))
-            cad_document.mutate_sequence()
-            return jsonify(_document_response(modified_part_id=part.part_id, message=f"Section plane set on {axis} axis at {offset:.1f} mm ({part.name})", section_plane={"axis": axis, "offset_mm": offset}))
+            for cv in sl["curves"]:
+                curve_id = f"{slice_id}_e{cv['index']}"
+                len_in = cv["length_mm"] / 25.4
+                part.feature_dag.add_feature(FeatureNode(
+                    feature_id=curve_id,
+                    name=f"Edge {cv['index']} ({cv['curve_type']}, {len_in:.3f} in)",
+                    feature_type="SECTION_CURVE",
+                    parameters={
+                        "parent_feature_id": slice_id,
+                        "curve_type": cv["curve_type"],
+                        "length_mm": cv["length_mm"],
+                        "points": cv["points"],
+                    },
+                    dependencies=[slice_id],
+                ))
+        cad_document.mutate_sequence()
+        return jsonify(_document_response(
+            modified_part_id=part.part_id,
+            message=f"Created {len(slices)} cross-section(s) along {axis} ({total_edges} B-Rep edge lines) on {part.name}.",
+            section_plane={"axis": axis, "offset_mm": start_mm},
+            cross_sections=slices,
+        ))
 
     elif command in ("INSPECT_MEASURE", "INSPECT_ANGLE", "INSPECT_FACE_AREA", "INSPECT_INTERFERENCE"):
         target_pid = params.get("part_id")
@@ -1978,8 +2546,46 @@ async def execute_toolbar_action():
     elif is_primitive_create:
         p_type = command.replace("DATUM_", "").replace("btn-solid-", "").replace("btn-prim-", "").replace("PRIMITIVE_", "").lower()
         part_num = cad_document._part_counter + 1
+
+        if command == "DATUM_PLANE":
+            from src.core.sketch_ops import datum_plane_definition, SketchOperationError
+            try:
+                plane_basis = datum_plane_definition(
+                    params.get("orientation", "XY"), params.get("offset_mm", 0.0)
+                )
+            except (SketchOperationError, TypeError, ValueError) as exc:
+                return jsonify({"status": "error", "error": str(exc)}), 422
+            new_name = f"{plane_basis['name']} Datum Plane {part_num}"
+            plane_params = {
+                **params,
+                "is_datum_plane": True,
+                "is_sketch_plane": True,
+                "sketch_plane": plane_basis,
+                "plane_basis": plane_basis,
+                "color_hex": "#38bdf8",
+                "opacity": 0.22,
+                "ghost": True,
+            }
+            _push_document_undo()
+            new_part = cad_document.add_part(
+                name=new_name,
+                dimensions_mm=(400.0, 2.0, 400.0),
+                volume_cm3=0.0,
+                surface_area_cm2=3200.0,
+                mesh_type="plane",
+                params=plane_params,
+                position_mm=plane_basis["origin"],
+            )
+            new_part.rotation_deg = list(plane_basis["rotation_deg"])
+            v, idx = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx)
+            return jsonify(_document_response(
+                part_id=new_part.part_id,
+                message=f"Created {plane_basis['name']} datum plane at {plane_basis['offset_mm']:.2f} mm offset. Select it and choose Sketch New to draw directly on the plane.",
+                sketch_plane=plane_basis,
+            ))
+
         new_name = f"{p_type.capitalize()} Part {part_num}"
-        
         w = float(params.get("width_mm", params.get("size", 304.8)))
         h = float(params.get("height_mm", params.get("size", 304.8)))
         d = float(params.get("depth_mm", params.get("size", 304.8)))
@@ -3451,6 +4057,153 @@ def run_workstation(host: str = "0.0.0.0", port: int = 5000):
     config.accesslog = "-"
     config.errorlog = "-"
     asyncio.run(serve(app, config))
+
+
+
+
+# ---------------------------------------------------------------------------
+# Unified Parts Catalog & CSV/BOM Importer (Grainger / McMaster / LCSC / APIs)
+# ---------------------------------------------------------------------------
+def _get_parts_catalog():
+    from src.core.parts_catalog import PartsCatalog
+    return PartsCatalog(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "instance", "parts_catalog.json")))
+
+
+@app.route("/api/parts/search", methods=["GET"])
+async def api_parts_search():
+    """Search normalized parts across all 7 domains and vendors."""
+    try:
+        cat = _get_parts_catalog()
+        items = cat.search(
+            domain=request.args.get("domain"),
+            vendor=request.args.get("vendor"),
+            category=request.args.get("category"),
+            query=request.args.get("q", ""),
+        )
+        return jsonify({"status": "success", "count": len(items), "parts": items})
+    except Exception as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 500
+
+
+@app.route("/api/parts/import_csv", methods=["POST"])
+async def api_parts_import_csv():
+    """Import a CSV/BOM export (Grainger, McMaster-Carr, LCSC, DigiKey, Mouser)."""
+    try:
+        payload = await request.get_json(silent=True) or {}
+        csv_text = str(payload.get("csv_text") or "")
+        vendor = str(payload.get("vendor") or "CSV")
+        domain = str(payload.get("domain") or "general")
+        cat = _get_parts_catalog()
+        summary = cat.import_csv_text(csv_text, default_vendor=vendor, default_domain=domain)
+        return jsonify({"status": "success", **summary})
+    except ValueError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 422
+    except Exception as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 500
+
+
+@app.route("/api/parts/spawn", methods=["POST"])
+async def api_parts_spawn():
+    """Spawn a catalog part into the active 3D DAG (STEP/STL if attached, else envelope box)."""
+    try:
+        payload = await request.get_json(silent=True) or {}
+        part_id = str(payload.get("part_id") or "").strip()
+        if not part_id:
+            return jsonify({"status": "error", "error": "part_id is required."}), 422
+        rec = _get_parts_catalog().get(part_id)
+        if not rec:
+            return jsonify({"status": "error", "error": f"Catalog part not found: {part_id}"}), 404
+
+        dims = rec.get("mechanical", {}).get("dimensions_mm") or [25.4, 25.4, 12.7]
+        dx, dy, dz = [max(0.1, float(v)) for v in (list(dims) + [25.4, 25.4, 12.7])[:3]]
+        cad_path = str(rec.get("cad_model") or "").strip()
+        created = None
+
+        if cad_path and os.path.isfile(cad_path):
+            ext = os.path.splitext(cad_path)[1].lower()
+            if ext in (".step", ".stp", ".iges", ".igs"):
+                from src.importers.occt_importer import OCCTImporter
+                imp = OCCTImporter().load(cad_path)
+                created = cad_document.add_part(
+                    name=rec["name"],
+                    dimensions_mm=imp.dimensions_mm,
+                    volume_cm3=imp.volume_cm3,
+                    surface_area_cm2=imp.surface_area_cm2,
+                    mesh_type="imported_mesh",
+                    params={"catalog_part_id": part_id, "provenance": rec.get("provenance", {}), "electrical": rec.get("electrical", {})},
+                )
+                created.mesh_vertices = imp.vertices
+                created.mesh_indices = imp.indices
+
+        if created is None:
+            created = cad_document.add_part(
+                name=rec["name"],
+                dimensions_mm=(dx, dy, dz),
+                volume_cm3=(dx * dy * dz) / 1000.0,
+                surface_area_cm2=(2.0 * (dx * dy + dy * dz + dz * dx)) / 100.0,
+                mesh_type="box",
+                params={"catalog_part_id": part_id, "provenance": rec.get("provenance", {}), "electrical": rec.get("electrical", {})},
+            )
+
+        cad_document.mutate_sequence()
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(part_id=created.part_id, message=f"Spawned {rec['name']} into 3D DAG."))
+    except Exception as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 500
+
+
+
+
+# ---------------------------------------------------------------------------
+# Local Model Library: EasyEDA/LCSC footprints, TI SPICE, Vendor STEP CAD
+# ---------------------------------------------------------------------------
+def _library_root() -> str:
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "library"))
+
+
+@app.route("/api/library/index", methods=["GET"])
+async def api_library_index():
+    """List indexed STEP models, TI/vendor SPICE files, and EasyEDA/LCSC footprints."""
+    try:
+        from pathlib import Path as _Path
+        from src.core.model_library import scan_library
+        data = scan_library(_Path(_library_root()))
+        return jsonify({"status": "success", **data})
+    except Exception as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 500
+
+
+@app.route("/api/library/spawn_step", methods=["POST"])
+async def api_library_spawn_step():
+    """Load a downloaded vendor STEP/IGES file from library/step/ into the 3D DAG."""
+    try:
+        payload = await request.get_json(silent=True) or {}
+        filename = os.path.basename(str(payload.get("file") or "").strip())
+        if not filename:
+            return jsonify({"status": "error", "error": "file is required."}), 422
+        full_path = os.path.join(_library_root(), "step", filename)
+        if not os.path.isfile(full_path):
+            return jsonify({"status": "error", "error": f"STEP file not found in library/step/: {filename}"}), 404
+        from src.importers.occt_importer import OCCTImporter
+        imp = OCCTImporter().load(full_path)
+        name = os.path.splitext(filename)[0]
+        created = cad_document.add_part(
+            name=name,
+            dimensions_mm=imp.dimensions_mm,
+            volume_cm3=imp.volume_cm3,
+            surface_area_cm2=imp.surface_area_cm2,
+            mesh_type="imported_mesh",
+            params={"source_library_step": filename, "cad_model": full_path},
+        )
+        created.mesh_vertices = imp.vertices
+        created.mesh_indices = imp.indices
+        cad_document.mutate_sequence()
+        v, idx = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx)
+        return jsonify(_document_response(part_id=created.part_id, message=f"Imported {filename} into 3D DAG & viewport."))
+    except Exception as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 500
 
 
 if __name__ == "__main__":

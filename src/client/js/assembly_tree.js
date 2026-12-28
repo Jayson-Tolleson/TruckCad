@@ -13,6 +13,9 @@ export class AssemblyTreeUI {
     this.onVisibilityToggle = options.onVisibilityToggle || (() => {});
     this.onDeleteNodes = options.onDeleteNodes || (() => {});
     this.onBreakoutPart = options.onBreakoutPart || null;
+    this.onDraftObjectSelectionChange = options.onDraftObjectSelectionChange || (() => {});
+    this.onCrossSectionSelect = options.onCrossSectionSelect || (() => {});
+    this.selectedCrossSectionId = null;
 
     // Persist dropdown open/closed state across syncDocument calls
     this.expandedState = new Map([['assy_root', true]]);
@@ -37,6 +40,7 @@ export class AssemblyTreeUI {
     };
 
     this.selectedIds = new Set(['part_001']);
+    this.selectedDraftObjectIds = new Set();
     this.anchorId = 'part_001';
     this.lastSelectedId = 'part_001';
 
@@ -156,12 +160,25 @@ export class AssemblyTreeUI {
     return Array.from(this.selectedIds);
   }
 
+  getSelectedDraftObjectIds() {
+    return Array.from(this.selectedDraftObjectIds);
+  }
+
+  getSelectedDraftObjects() {
+    const selected = this.selectedDraftObjectIds;
+    return this.getAllFlatNodes().filter((node) => node.type === 'DRAFT_OBJECT' && selected.has(node.id));
+  }
+
   setSelectedIds(ids) {
     this.setSelected(ids);
   }
 
   setSelected(nodeId) {
     this.selectedIds.clear();
+    if (this.selectedDraftObjectIds.size) {
+      this.selectedDraftObjectIds.clear();
+      this.onDraftObjectSelectionChange([], null);
+    }
     if (Array.isArray(nodeId)) {
       nodeId.forEach((id) => { if (id) this.selectedIds.add(id); });
       this.anchorId = nodeId[0] || null;
@@ -203,25 +220,56 @@ export class AssemblyTreeUI {
   }
 
   _buildFeatureNodes(p) {
-    return (p.features || [])
-      .filter((f) => !String(f.name || '').endsWith(' Feature') && f.type !== `PRIMITIVE_${(p.mesh_type || '').toUpperCase()}`)
-      .map((f) => ({
+    const raw = (p.features || [])
+      .filter((f) => !String(f.name || '').endsWith(' Feature') && f.type !== `PRIMITIVE_${(p.mesh_type || '').toUpperCase()}`);
+    const byId = new Map();
+    const nodes = raw.map((f) => {
+      const parameters = f.parameters || {};
+      const provisional = !!parameters.provisional;
+      const isDraft = String(f.type || '').startsWith('DRAFT_');
+      const node = {
         id: f.feature_id,
-        name: f.name || f.type,
-        type: String(f.type || '').startsWith('DRAFT_') ? 'DRAFT_OBJECT' : 'FEATURE',
+        name: provisional ? `${f.name || f.type} · Pending` : (f.name || f.type),
+        type: provisional ? 'DRAFT_PREVIEW' : (isDraft ? 'DRAFT_OBJECT' : (f.type === 'SECTION_SLICE' || f.type === 'SECTION_CURVE' ? f.type : 'FEATURE')),
+        featureType: f.type,
+        parameters,
+        provisional,
+        parentPartId: p.part_id || null,
         active: false,
         visible: true,
-        expanded: false,
+        expanded: this.expandedState.get(f.feature_id) ?? false,
         children: []
-      }));
+      };
+      byId.set(node.id, node);
+      return node;
+    });
+    const roots = [];
+    for (const node of nodes) {
+      const parentId = node.parameters?.parent_feature_id;
+      if (parentId && byId.has(parentId)) {
+        byId.get(parentId).children.push(node);
+      } else {
+        roots.push(node);
+      }
+    }
+    return roots;
   }
 
   syncDocument(docData) {
     if (!docData || !docData.parts) return;
     const partKeys = Object.keys(docData.parts);
     const validIds = new Set(partKeys);
+    const validDraftIds = new Set();
     for (const id of Array.from(this.selectedIds)) {
       if (!validIds.has(id)) this.selectedIds.delete(id);
+    }
+    for (const pid of partKeys) {
+      for (const feature of (docData.parts[pid]?.features || [])) {
+        if (String(feature.type || '').startsWith('DRAFT_')) validDraftIds.add(feature.feature_id);
+      }
+    }
+    for (const id of Array.from(this.selectedDraftObjectIds)) {
+      if (!validDraftIds.has(id)) this.selectedDraftObjectIds.delete(id);
     }
 
     // Build flat map of all nodes first
@@ -231,10 +279,13 @@ export class AssemblyTreeUI {
       const p = docData.parts[pk];
       const pid = p.part_id || pk;
       const params = p.params || {};
+      const isSketchSession = !!params.sketch_provisional;
+      if (isSketchSession && !this.expandedState.has(pid)) this.expandedState.set(pid, true);
       const node = {
         id: pid,
-        name: p.name || `Part ${pid}`,
-        type: 'PART',
+        name: isSketchSession ? `${p.name || `Sketch ${pid}`} · In Progress` : (p.name || `Part ${pid}`),
+        type: isSketchSession ? 'SKETCH_SESSION' : 'PART',
+        provisional: isSketchSession,
         meshType: p.mesh_type || '',
         sourceFormat: String(params.source_format || '').toLowerCase(),
         breakoutKind: params.breakout_kind || '',
@@ -370,9 +421,50 @@ export class AssemblyTreeUI {
       return;
     }
 
-    // Clicking a Feature row toggles/selects its parent if applicable
+    // A live sketch session is a temporary DAG container. Clicking its row
+    // only expands/collapses it; it never changes the active model selection.
+    if (node.type === 'SKETCH_SESSION') {
+      this.toggleExpanded(node.id);
+      return;
+    }
+
+    // Provisional children are visible in the DAG immediately, but are not
+    // eligible for downstream feature commands until Commit hardens them.
+    if (node.type === 'DRAFT_PREVIEW') return;
+
+    if (node.featureType === 'FEAT_XSECTION' || node.type === 'SECTION_SLICE' || node.type === 'SECTION_CURVE') {
+      this.selectedCrossSectionId = node.id;
+      if (node.children && node.children.length > 0 && !this.isExpanded(node.id)) {
+        this.expandedState.set(node.id, true);
+      }
+      this.onCrossSectionSelect(node);
+      this.render();
+      return;
+    }
+
+    // Draft entities are independently selectable DAG children. They do not
+    // enter the part-selection set used by viewport body operations.
+    if (node.type === 'DRAFT_OBJECT') {
+      const isCtrlDraft = event && (event.ctrlKey || event.metaKey);
+      if (!isCtrlDraft) this.selectedDraftObjectIds.clear();
+      if (isCtrlDraft && this.selectedDraftObjectIds.has(node.id)) {
+        this.selectedDraftObjectIds.delete(node.id);
+      } else {
+        this.selectedDraftObjectIds.add(node.id);
+      }
+      this.render();
+      this.onDraftObjectSelectionChange(this.getSelectedDraftObjects(), node);
+      return;
+    }
+
+    // Clicking a feature/part ends the previous draft-only selection so a
+    // later Pocket does not accidentally re-use an unrelated old profile.
     if (node.type === 'FEATURE') {
       return;
+    }
+    if (this.selectedDraftObjectIds.size) {
+      this.selectedDraftObjectIds.clear();
+      this.onDraftObjectSelectionChange([], null);
     }
 
     const isCtrl = event && (event.ctrlKey || event.metaKey);
@@ -444,7 +536,7 @@ export class AssemblyTreeUI {
 
     const allSel = this._getSelectableNodes(false);
     const isAllSelected = node.type === 'ASSEMBLY' && allSel.length > 0 && allSel.every((n) => this.selectedIds.has(n.id));
-    const isSelected = this.selectedIds.has(node.id) || isAllSelected;
+    const isSelected = this.selectedIds.has(node.id) || this.selectedDraftObjectIds.has(node.id) || isAllSelected;
     if (isSelected) {
       row.style.background = 'rgba(88, 166, 255, 0.22)';
       row.style.borderLeft = '3px solid var(--accent-color)';
@@ -480,11 +572,16 @@ export class AssemblyTreeUI {
     let iconType = 'box';
     let typeTag = '[P]';
     if (node.type === 'ASSEMBLY') { iconType = 'folder'; typeTag = '[A]'; }
+    else if (node.type === 'SKETCH_SESSION') { iconType = 'pen-tool'; typeTag = '[SK*]'; }
+    else if (node.type === 'DRAFT_PREVIEW') { iconType = 'circle-dashed'; typeTag = '[D*]'; }
     else if (node.meshType === 'sketch') { iconType = 'pen-tool'; typeTag = '[SK]'; }
     else if (node.type === 'SUBPART') { iconType = 'component'; typeTag = node.breakoutKind === 'brep_solid' ? '[B]' : '[S]'; }
     else if (node.type === 'DRAFT_OBJECT') { iconType = 'minus'; typeTag = '[D]'; }
     else if (node.type === 'JOINTS_FOLDER') { iconType = 'link-2'; typeTag = '[J]'; }
     else if (node.type === 'JOINT') { iconType = 'link'; typeTag = '[J]'; }
+    else if (node.featureType === 'FEAT_XSECTION') { iconType = 'scissors'; typeTag = '[XS]'; }
+    else if (node.type === 'SECTION_SLICE') { iconType = 'layers'; typeTag = '[SL]'; }
+    else if (node.type === 'SECTION_CURVE') { iconType = 'minus'; typeTag = '[L]'; }
     else if (node.type === 'FEATURE') { iconType = 'git-branch'; typeTag = '[F]'; }
 
     const tagEl = document.createElement('span');
@@ -509,6 +606,9 @@ export class AssemblyTreeUI {
     nameEl.style.overflow = 'hidden';
     nameEl.style.textOverflow = 'ellipsis';
     nameEl.style.opacity = node.visible === false ? '0.5' : '1';
+    if (node.provisional || node.type === 'DRAFT_PREVIEW' || node.type === 'SKETCH_SESSION') {
+      nameEl.style.color = '#fbbf24';
+    }
     nameEl.title = node.name;
     nameEl.textContent = node.name;
     leftSection.appendChild(nameEl);
@@ -549,7 +649,7 @@ export class AssemblyTreeUI {
       rightSection.appendChild(splitBtn);
     }
 
-    if (node.type !== 'FEATURE' && node.type !== 'DRAFT_OBJECT' && node.type !== 'JOINT' && node.type !== 'JOINTS_FOLDER') {
+    if (node.type !== 'FEATURE' && node.type !== 'DRAFT_OBJECT' && node.type !== 'DRAFT_PREVIEW' && node.type !== 'SKETCH_SESSION' && node.type !== 'JOINT' && node.type !== 'JOINTS_FOLDER') {
       const eyeBtn = document.createElement('span');
       eyeBtn.style.cursor = 'pointer';
       eyeBtn.style.display = 'inline-flex';

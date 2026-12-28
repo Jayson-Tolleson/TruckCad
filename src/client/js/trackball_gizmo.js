@@ -87,6 +87,37 @@ export class TrackballGizmo {
     this._renderEquatorialRing(ctx, cameraViewMatrix, cx, cy, r, [0, 1, 0], this.theme.axisY);
     this._renderEquatorialRing(ctx, cameraViewMatrix, cx, cy, r, [0, 0, 1], this.theme.axisZ);
 
+    // Small positive-axis labels make the gizmo's RGB convention explicit.
+    // They are projected with the same camera basis as the orientation rings.
+    const axisLabels = [
+      { label: 'X', dir: [1, 0, 0], color: this.theme.axisX },
+      { label: 'Y', dir: [0, 1, 0], color: this.theme.axisY },
+      { label: 'Z', dir: [0, 0, 1], color: this.theme.axisZ },
+    ];
+    axisLabels.forEach(({ label, dir, color }) => {
+      const tx = dir[0] * cameraViewMatrix[0] + dir[1] * cameraViewMatrix[4] + dir[2] * cameraViewMatrix[8];
+      const ty = dir[0] * cameraViewMatrix[1] + dir[1] * cameraViewMatrix[5] + dir[2] * cameraViewMatrix[9];
+      const tz = dir[0] * cameraViewMatrix[2] + dir[1] * cameraViewMatrix[6] + dir[2] * cameraViewMatrix[10];
+      if (tz < -0.18) return;
+      const px = cx + tx * r * 0.78;
+      const py = cy - ty * r * 0.78;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, 2.1, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.95)';
+      ctx.strokeText(label, px + tx * 7, py - ty * 7);
+      ctx.fillStyle = color;
+      ctx.fillText(label, px + tx * 7, py - ty * 7);
+      ctx.restore();
+    });
+
     // 4. Projected Cardinal Orientation Hotspots
     this.renderedPoles = [];
     this.poles.forEach((pole) => {

@@ -279,20 +279,12 @@
       font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
       color: var(--text-muted, #94a3b8); margin-right: 4px; white-space: nowrap;
     }
-    #gp3d-assembly-bar button {
-      border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(30, 41, 59, 0.9);
-      color: #cbd5e1; border-radius: 6px; padding: 4px 8px; font-size: 10px; font-weight: 600;
-      cursor: pointer; white-space: nowrap; transition: all 0.15s ease;
-    }
-    #gp3d-assembly-bar button.is-active,
-    #gp3d-assembly-bar button.is-selected {
-      background: #0284c7; border-color: #7dd3fc; color: #fff;
-      box-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
-    }
-    #gp3d-assembly-bar button.is-highlighted:not(.is-selected) {
-      border-color: rgba(56, 189, 248, 0.65); color: #bae6fd;
-    }
-    #gp3d-assembly-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
+    #gp3d-assembly-bar .gp3d-assy-button {min-width:42px;padding:4px 6px;}
+    #gp3d-assembly-bar .gp3d-assy-button .tool-icon {width:14px;height:14px;margin-bottom:2px;}
+    #gp3d-assembly-bar .gp3d-assy-button.is-active,
+    #gp3d-assembly-bar .gp3d-assy-button.is-selected {background:var(--accent-color);border-color:var(--accent-color);color:#fff;}
+    #gp3d-assembly-bar .gp3d-assy-button.is-highlighted:not(.is-selected) {border-color:var(--accent-color);color:var(--text-main);}
+    #gp3d-assembly-bar .gp3d-assy-button:disabled {opacity:.4;cursor:not-allowed;}
     #gp3d-assembly-bar .j-status { font-size: 10px; color: #7dd3fc; white-space: nowrap; margin-left: 4px; }
     #gp3d-assembly-bar .j-offset {
       width: 54px; padding: 3px 4px; border-radius: 4px; font-size: 10px;
@@ -436,23 +428,10 @@
       border: none;
       color: var(--text-main);
     }
-    body[data-theme="day_standard"] #gp3d-assembly-bar button {
-      background: rgba(241, 245, 249, 0.95);
-      border-color: rgba(148, 163, 184, 0.65);
-      color: #0f172a;
-    }
-    body[data-theme="day_standard"] #gp3d-assembly-bar .gp3d-assy-label {
-      color: #475569;
-    }
     body[data-theme="day_standard"] #gp3d-assembly-bar .j-offset {
       background: #ffffff;
       color: #0f172a;
       border-color: rgba(148, 163, 184, 0.7);
-    }
-    body[data-theme="night_standard"] #gp3d-assembly-bar button {
-      background: rgba(30, 41, 59, 0.9);
-      border-color: rgba(71, 85, 105, 0.75);
-      color: var(--text-main);
     }
 
     /* v2 Docked Sketch Directions Card inside Contextual Action Pane */
@@ -701,6 +680,7 @@
     import { InputController } from './js/input_controller.js';
     import { ToolbarUI } from './js/toolbar_ui.js';
     import { ActionPaneUI } from './js/action_pane_ui.js';
+    import { ContextualPaneHost } from './js/contextual_pane_host.js';
     import { SnapOverlay2D } from './js/snap_overlay.js';
     import { TrackballGizmo } from './js/trackball_gizmo.js';
     import { GeometryExporter } from './js/geometry_exporter.js';
@@ -958,6 +938,7 @@
     let hoveredPartId = null;
     let currentSelFilter = 'PART';
     let currentDocument = null;
+    const cadFeatureClipboard = { partIds: [], documentUuid: null, pasteCount: 0 };
 
     function getActivePart() {
       if (currentDocument && currentDocument.parts && currentDocument.parts[activePartId]) {
@@ -1109,6 +1090,31 @@
           if (treeSelMode) treeSelMode.textContent = 'PART';
         }
       },
+      onCrossSectionSelect: (node) => {
+        if (!node) return;
+        const collectCurves = (n, out) => {
+          if (!n) return;
+          if (n.type === 'SECTION_CURVE' && Array.isArray(n.parameters?.points) && n.parameters.points.length >= 2) {
+            out.push({ points: n.parameters.points, type: n.parameters.curve_type || 'CURVE', id: n.id });
+          }
+          if (Array.isArray(n.children)) {
+            for (const c of n.children) collectCurves(c, out);
+          }
+        };
+        const lines = [];
+        collectCurves(node, lines);
+        window.__gp3dXSecOverlay = {
+          lines,
+          selectedKind: node.type === 'SECTION_CURVE' ? 'curve' : (node.type === 'SECTION_SLICE' ? 'slice' : 'feature'),
+          label: node.name || '',
+        };
+      },
+      onDraftObjectSelectionChange: (draftObjects) => {
+        const list = Array.isArray(draftObjects) ? draftObjects : [];
+        window.__gp3dSelectedDraftObjects = list.map((node) => ({
+          id: node.id, parentPartId: node.parentPartId, name: node.name, parameters: node.parameters || {}
+        }));
+      },
       onVisibilityToggle: (nodeId, isVis) => {
         const rpart = renderParts.get(nodeId);
         if (rpart) rpart.visible = isVis;
@@ -1230,6 +1236,9 @@
       }
     });
 
+    // Active sub-entity feature selection is owned by the CAD pane lifecycle.
+    let featurePickState = null;
+
     // Action Pane Controller
     const assemblyOverlay = new AssemblyOverlayController({
       toolbarEl: document.getElementById('gp3d-assembly-bar'),
@@ -1250,7 +1259,12 @@
         }
       }
     });
-    const actionPane = new ActionPaneUI('action-pane-container');
+    // The host is the only owner of #action-pane-container. Each workbench
+    // renders into a private leased surface selected by the host.
+    const paneHost = new ContextualPaneHost('action-pane-container');
+    window.gp3dContextualPaneHost = paneHost;
+    const cadPaneView = paneHost.acquire('cad', { title: 'CAD / MODELING' });
+    const actionPane = new ActionPaneUI(cadPaneView);
     actionPane.onParamChange = (key, val, allParams) => {
       if (actionPane.activeTool) {
         const cmd = actionPane.activeTool.command || '';
@@ -1265,6 +1279,21 @@
             dy: Number(merged.dy_mm || 0),
             dz: Number(merged.dz_mm || 0),
           });
+          return;
+        }
+        // Sketch-driven Pocket uses a projected translucent cutter ghost; it
+        // never mutates the authoritative body until Commit Operation.
+        if (cmd === 'FEATURE_POCKET') {
+          if (typeof window.__gp3dPreviewPocket === 'function') {
+            const selectedDrafts = (assemblyTree?.getSelectedDraftObjects?.() || [])
+              .filter((node) => node.parentPartId === String(merged.sketch_id || ''));
+            window.__gp3dPreviewPocket({
+              sketch_id: merged.sketch_id, target_part_id: merged.target_part_id || merged.part_id,
+              draft_object_ids: selectedDrafts.map((node) => node.id),
+              depth_mm: merged.depth_mm, through_all: merged.through_all,
+              reverse_direction: merged.reverse_direction
+            });
+          }
           return;
         }
         // Only live-stream non-destructive previews; Primitives, Sketches, Features & Booleans wait for Commit Operation
@@ -1286,8 +1315,19 @@
         rightPanel.classList.remove('collapsed', 'is-collapsed');
       }
     }
+    window.addEventListener('gp3d:sync-document', (ev) => {
+      const data = ev?.detail;
+      if (data && data.document) {
+        syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+        const pid = data.part_id || data.modified_part_id;
+        if (pid) {
+          activePartId = pid;
+          assemblyTree.setSelected(pid);
+        }
+      }
+    });
     actionPane.onRequestOpen = () => _openRightActionPane();
-    actionPane.onExecute = (formData) => {
+    actionPane.onExecute = async (formData) => {
       if (actionPane.activeTool) {
         const cmd = actionPane.activeTool.command || '';
         const keepResultCmds = new Set([
@@ -1300,13 +1340,160 @@
           activePartId = fallbackPickedId;
           selectedPartIds.add(fallbackPickedId);
         }
-        if ((cmd.startsWith('FEATURE_') || cmd.startsWith('BOOLEAN_')) && !activePartId && selectedPartIds.size === 0) {
+        const selectedDraftsForExtrude = cmd === 'FEATURE_EXTRUDE'
+          ? (assemblyTree?.getSelectedDraftObjects?.() || []).filter((node) => node && node.type === 'DRAFT_OBJECT')
+          : [];
+        const extrudeDraftParentIds = Array.from(new Set(selectedDraftsForExtrude.map((node) => String(node.parentPartId || '')).filter(Boolean)));
+        if (cmd === 'FEATURE_EXTRUDE' && extrudeDraftParentIds.length > 1) {
+          actionPane.showStatus(actionPane.activeTool, 'Extrude Draft Objects from one sketch at a time. Select profiles under a single sketch in the DAG.', 'error');
+          return;
+        }
+        if (cmd === 'FEATURE_EXTRUDE' && selectedDraftsForExtrude.length && extrudeDraftParentIds.length === 1) {
+          const sourceSketch = currentDocument?.parts?.[extrudeDraftParentIds[0]];
+          if (!sourceSketch || !sourceSketch.params?.is_parametric_sketch) {
+            actionPane.showStatus(actionPane.activeTool, 'The selected Draft Object no longer belongs to a committed parametric sketch. Finish Sketch again and retry.', 'error');
+            return;
+          }
+        }
+        const hasDraftExtrudeSelection = cmd === 'FEATURE_EXTRUDE' && selectedDraftsForExtrude.length > 0;
+        if ((cmd.startsWith('FEATURE_') && cmd !== 'FEATURE_POCKET' || cmd.startsWith('BOOLEAN_')) && !activePartId && selectedPartIds.size === 0 && !hasDraftExtrudeSelection) {
           actionPane.showStatus(actionPane.activeTool, 'Select a part or sketch in the viewport or Feature History & DAG first.', 'error');
           return;
         }
         const merged = { ...formData };
         if (activePartId && !merged.part_id) merged.part_id = activePartId;
+        if (hasDraftExtrudeSelection) {
+          merged.part_id = extrudeDraftParentIds[0];
+          merged.draft_object_ids = selectedDraftsForExtrude.map((node) => node.id);
+        }
+        if (cmd === 'FEATURE_LOFT' && featurePickState?.mode === 'edge') {
+          const picks = (inputCtrl && Array.isArray(inputCtrl.selectedEntities)) ? inputCtrl.selectedEntities : [];
+          const validPicks = picks.filter((it) => it && it.type === 'edge' && Array.isArray(it.point) && it.point.length === 3);
+          const partIds = Array.from(new Set(validPicks.map((it) => it.entityId).filter(Boolean)));
+          if (!validPicks.length) {
+            actionPane.showStatus(actionPane.activeTool, 'Select a closed edge ring or at least two section edges before committing Loft.', 'error');
+            return;
+          }
+          if (partIds.length !== 1) {
+            actionPane.showStatus(actionPane.activeTool, 'Edge Loft currently requires all selected edges to belong to one source body.', 'error');
+            return;
+          }
+          merged.part_id = partIds[0];
+          merged.edge_points = validPicks.map((it) => it.point);
+          merged.solid = !!formData.solid;
+          merged.ruled_surface = !!formData.ruled_surface;
+        } else if (cmd === 'FEATURE_LOFT') {
+          const sectionIds = Array.from(selectedPartIds).filter((id) => currentDocument?.parts?.[id]?.params?.is_parametric_sketch);
+          if (sectionIds.length < 2) {
+            actionPane.showStatus(actionPane.activeTool, 'Select at least two committed Sketch Parts in the DAG before committing Loft.', 'error');
+            return;
+          }
+          merged.section_sketch_ids = sectionIds;
+          merged.part_id = sectionIds[0];
+        }
+        if (cmd === 'FEATURE_RULED_SURFACE') {
+          const picks = (inputCtrl && Array.isArray(inputCtrl.selectedEntities)) ? inputCtrl.selectedEntities : [];
+          const validPicks = picks.filter((it) => it && it.type === 'edge' && Array.isArray(it.point) && it.point.length === 3);
+          const partIds = Array.from(new Set(validPicks.map((it) => it.entityId).filter(Boolean)));
+          if (!validPicks.length) {
+            actionPane.showStatus(actionPane.activeTool, 'Select a closed edge ring or at least two section edges before committing a ruled surface.', 'error');
+            return;
+          }
+          if (partIds.length !== 1) {
+            actionPane.showStatus(actionPane.activeTool, 'Ruled Surface currently requires all selected edges to belong to one source body.', 'error');
+            return;
+          }
+          merged.part_id = partIds[0];
+          merged.edge_points = validPicks.map((it) => it.point);
+        }
+        if (cmd === 'FEATURE_SWEEP') {
+          if (!merged.profile_sketch_id || !merged.path_sketch_id || merged.profile_sketch_id === merged.path_sketch_id) {
+            actionPane.showStatus(actionPane.activeTool, 'Choose two different sketches: a closed profile and an open guide path.', 'error');
+            return;
+          }
+          merged.part_id = merged.profile_sketch_id;
+        }
+        if (cmd === 'FEATURE_POCKET') {
+          merged.target_part_id = String(formData.target_part_id || '');
+          merged.part_id = merged.target_part_id;
+          const selectedDrafts = (assemblyTree?.getSelectedDraftObjects?.() || []).filter((node) => node.parentPartId === String(formData.sketch_id || ''));
+          merged.draft_object_ids = selectedDrafts.map((node) => node.id);
+          if (!merged.target_part_id || !merged.sketch_id) {
+            actionPane.showStatus(actionPane.activeTool, 'Choose both a target body and a profile sketch.', 'error');
+            return;
+          }
+          if (typeof window.__gp3dPreviewPocket === 'function') window.__gp3dPreviewPocket(merged);
+        }
         if (selectedPartIds.size > 0 && !merged.part_ids) merged.part_ids = Array.from(selectedPartIds);
+
+        if (cmd === 'SKETCH_NEW') {
+          // The Action Pane intentionally uses the same Commit Operation
+          // control for two explicit stages:
+          //   1) no active session -> create/activate the ghost support plane;
+          //   2) active session     -> harden the provisional sketch DAG.
+          // The command label never changes, and the first stage must not
+          // mark the pane button as finally committed.
+          const hasActiveSession = typeof window.__gp3dHasActiveSketchSession === 'function'
+            && window.__gp3dHasActiveSketchSession();
+          if (!hasActiveSession) {
+            if (typeof window.__gp3dActivateSketchPlane !== 'function') {
+              const message = 'Sketch plane controller is not ready. No drawing state was changed.';
+              actionPane.showStatus(actionPane.activeTool, message, 'error');
+              return { status: 'error', error: message };
+            }
+            const planeConfig = { ...formData };
+            if (String(planeConfig.plane_name || '') === 'Custom Plane'
+                && !window.__gp3dCustomSketchPlane) {
+              if (typeof window.__gp3dStartCustomPlanePick !== 'function') {
+                const message = 'Custom sketch face picker is unavailable.';
+                actionPane.showStatus(actionPane.activeTool, message, 'error');
+                return { status: 'error', error: message };
+              }
+              window.__gp3dStartCustomPlanePick();
+              actionPane.showStatus(actionPane.activeTool, 'Ghost-plane setup: click a planar model face. Commit Operation remains available after the face is picked.', 'info');
+              return { status: 'continue', buttonLabel: 'Commit Operation' };
+            }
+            const planeResult = window.__gp3dActivateSketchPlane(planeConfig);
+            if (!planeResult || planeResult.error) {
+              const message = planeResult?.error || 'Could not create the sketch ghost plane.';
+              actionPane.showStatus(actionPane.activeTool, message, 'error');
+              return { status: 'error', error: message };
+            }
+            actionPane.setCommitButtonEnabled?.(true);
+            actionPane.showStatus(actionPane.activeTool, planeResult.message || 'Ghost sketch plane created. Draw your Draft Objects, then click Commit Operation again to harden them.', 'success');
+            return { status: 'continue', buttonLabel: 'Commit Operation', plane: planeResult };
+          }
+          if (typeof window.__gp3dCommitSketchSession !== 'function') {
+            const message = 'Sketch commit controller is not ready. The provisional DAG has been preserved.';
+            actionPane.showStatus(actionPane.activeTool, message, 'error');
+            return { status: 'error', error: message };
+          }
+          return await window.__gp3dCommitSketchSession();
+        }
+
+        if (['FEATURE_FILLET', 'FEATURE_CHAMFER', 'FEATURE_HOLE', 'FEATURE_SHELL', 'FEATURE_DRAFT'].includes(cmd)) {
+          const mode = (cmd === 'FEATURE_FILLET' || cmd === 'FEATURE_CHAMFER') ? 'edge' : 'face';
+          const picks = (inputCtrl && Array.isArray(inputCtrl.selectedEntities)) ? inputCtrl.selectedEntities : [];
+          const validPicks = picks.filter((it) => it && it.type === mode && Array.isArray(it.point) && it.point.length === 3);
+          const partIds = Array.from(new Set(validPicks.map((it) => it.entityId).filter(Boolean)));
+          if (!validPicks.length) {
+            actionPane.showStatus(actionPane.activeTool, mode === 'edge' ? 'Select one or more edges in the viewport before committing.' : 'Select a face in the viewport before committing.', 'error');
+            return;
+          }
+          if (partIds.length !== 1) {
+            actionPane.showStatus(actionPane.activeTool, 'A single feature operation can only modify one part at a time. Select edges/faces on one body.', 'error');
+            return;
+          }
+          merged.part_id = partIds[0];
+          if (mode === 'edge') {
+            merged.edge_points = validPicks.map((it) => it.point);
+          } else {
+            merged.face_point = validPicks[0].point;
+            merged.face_normal = validPicks[0].normal || [0, 0, 1];
+            merged.face_id = validPicks[0].faceId;
+          }
+        }
+
         if (cmd === 'FEATURE_EXTRUDE' && typeof inputCtrl !== 'undefined' && Array.isArray(inputCtrl.selectedEntities)) {
           const selFace = inputCtrl.selectedEntities.find((it) => it && it.type === 'face' && Array.isArray(it.normal));
           if (selFace) {
@@ -1316,7 +1503,22 @@
           }
         }
         if (cmd === 'TRANSFORM_MOVE') assemblyOverlay.clearMoveGhost();
-        toolbarUI.executeAction(actionPane.activeTool, merged);
+        const response = await toolbarUI.executeAction(actionPane.activeTool, merged);
+        if (['FEATURE_FILLET', 'FEATURE_CHAMFER', 'FEATURE_HOLE', 'FEATURE_SHELL', 'FEATURE_DRAFT', 'FEATURE_RULED_SURFACE'].includes(cmd) || (cmd === 'FEATURE_LOFT' && featurePickState?.mode === 'edge')) {
+          if (response && response.status !== 'error' && !response.error) {
+            featurePickState = null;
+            if (inputCtrl) {
+              inputCtrl.setFilter('part');
+              inputCtrl.selectedEntities = [];
+            }
+            currentSelFilter = 'PART';
+            if (treeSelMode) treeSelMode.textContent = currentSelFilter;
+            document.querySelectorAll('[id^="btn-sel-"]').forEach((button) => button.classList.remove('active'));
+            document.getElementById('btn-sel-part')?.classList.add('active');
+            toolbarUI.clearActiveTool();
+          }
+          return response;
+        }
         if (!keepResultCmds.has(cmd)) {
           if (cmd.startsWith('CREATE_') || cmd.startsWith('PRIMITIVE_') || cmd.startsWith('PRIM_')) {
             window.__gp3dPreviewPartId = null;
@@ -1324,10 +1526,19 @@
           }
           toolbarUI.clearActiveTool();
         }
+        return response;
       }
+      return { status: 'error', error: 'No active command was available to commit.' };
     };
     actionPane.onCancel = () => {
       assemblyOverlay.clearMoveGhost();
+      if (typeof window.__gp3dClearPocketPreview === 'function') window.__gp3dClearPocketPreview();
+      if (featurePickState) {
+        featurePickState = null;
+        if (inputCtrl) inputCtrl.setFilter('part');
+        currentSelFilter = 'PART';
+        if (treeSelMode) treeSelMode.textContent = currentSelFilter;
+      }
       if (window.__gp3dPreviewPartId) {
         const pid = window.__gp3dPreviewPartId;
         window.__gp3dPreviewPartId = null;
@@ -1341,7 +1552,7 @@
           }
         }).catch(() => {});
       }
-      if (typeof _exitDraftMode === 'function') _exitDraftMode();
+      if (typeof _cancelDraftSketch === 'function') _cancelDraftSketch();
       toolbarUI.clearActiveTool();
     };
 
@@ -1379,6 +1590,18 @@
         }
         if (hudDim) hudDim.style.color = hasSelection ? '#ff9900' : '#f0f4f8';
         actionPane.onSelectionChanged(selectedList);
+        if (featurePickState) {
+          const picks = (selectedList || []).filter((it) => it && it.type === featurePickState.mode);
+          const ids = Array.from(new Set(picks.map((it) => it.entityId).filter(Boolean)));
+          const hint = actionPane.container?.querySelector('#gp3d-feature-selection-hint');
+          if (hint) {
+            const itemWord = featurePickState.mode === 'edge' ? 'edge' : 'face';
+            hint.textContent = ids.length > 1
+              ? 'Selection spans multiple bodies. Select entities on one body only.'
+              : `${picks.length} ${itemWord}${picks.length === 1 ? '' : 's'} selected${ids.length ? ` on ${currentDocument?.parts?.[ids[0]]?.name || ids[0]}` : ''}.`;
+            hint.style.color = ids.length > 1 ? '#fca5a5' : (picks.length ? '#86efac' : 'var(--text-muted)');
+          }
+        }
         if (treeSelMode) {
           treeSelMode.textContent = hasSelection ? `${currentSelFilter} (${selectedList.length})` : currentSelFilter;
         }
@@ -1508,6 +1731,313 @@
       onOpenActionPane: () => _openRightActionPane(),
       onActionExecuted: async (tool, data) => {
         const cmd = tool.command || tool.id;
+        const featurePickModes = { FEATURE_FILLET: 'edge', FEATURE_CHAMFER: 'edge', FEATURE_RULED_SURFACE: 'edge', FEATURE_HOLE: 'face', FEATURE_SHELL: 'face', FEATURE_DRAFT: 'face' };
+        if (cmd === 'FEATURE_EXTRUDE' && data === null) {
+          const selectedDrafts = (assemblyTree?.getSelectedDraftObjects?.() || [])
+            .filter((node) => node && node.type === 'DRAFT_OBJECT');
+          const parentIds = Array.from(new Set(selectedDrafts.map((node) => String(node.parentPartId || '')).filter(Boolean)));
+          if (parentIds.length > 1) {
+            actionPane.showStatus(tool, 'Extrude Draft Objects from one sketch at a time. Select profiles under a single sketch in the DAG.', 'error');
+            return;
+          }
+          const selectedSketchId = parentIds[0]
+            || (currentDocument?.parts?.[activePartId]?.params?.is_parametric_sketch ? activePartId : null)
+            || Array.from(selectedPartIds).find((id) => currentDocument?.parts?.[id]?.params?.is_parametric_sketch)
+            || null;
+          actionPane.mountToolForm(tool);
+          const hint = document.createElement('div');
+          hint.id = 'gp3d-extrude-selection-hint';
+          hint.style.cssText = 'margin:8px 0;padding:8px 9px;border-radius:6px;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.24);font-size:11px;line-height:1.4;color:var(--text-muted);';
+          if (selectedDrafts.length) {
+            hint.textContent = `${selectedDrafts.length} Draft Object profile(s) selected. Commit will extrude only those profiles from ${currentDocument?.parts?.[selectedSketchId]?.name || 'the selected sketch'}.`;
+          } else if (selectedSketchId) {
+            hint.textContent = 'No individual Draft Object is selected. Commit will extrude every closed profile in the active sketch. Select a circle, rectangle or other Draft Object in the DAG to extrude only that profile.';
+          } else {
+            hint.textContent = 'Select a committed sketch or one or more closed Draft Objects in the Feature History & DAG. For a solid face extrusion, select the target body face in the viewport.';
+          }
+          const form = actionPane.container?.querySelector('.action-form');
+          const slot = form?.querySelector('#action-pane-result-slot');
+          if (form) form.insertBefore(hint, slot || null);
+          actionPane.showStatus(tool, selectedDrafts.length ? 'Selected Draft Object profiles are ready to extrude.' : 'Extrude is ready; choose a sketch/profile or a model face.', 'info');
+          return;
+        }
+        if (cmd === 'FEATURE_EXTRUDE' && data && (data.status === 'error' || data.error)) {
+          actionPane.showStatus(tool, data.error || 'Extrude failed; the source sketch/body was not modified.', 'error');
+          return;
+        }
+        if (cmd === 'FEATURE_EXTRUDE' && data && data.document) {
+          syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+          const resultPartId = data.part_id || data.modified_part_id;
+          if (resultPartId) {
+            activePartId = resultPartId;
+            selectedPartIds = new Set([resultPartId]);
+            assemblyTree.setSelected(resultPartId);
+            propertiesUI.setPart(data.document.parts?.[resultPartId] || getActivePart());
+          }
+          actionPane.showResult({
+            title: tool.label || cmd,
+            message: data.message || 'Extrude feature committed to the document and DAG.',
+            metrics: data.metrics || { 'B-Rep committed': data.brep_committed ? 'Yes' : 'No' },
+            codeText: data.python_command || null,
+            stdout: data.stdout || '', stderr: data.stderr || ''
+          });
+          const commitButton = actionPane.container?.querySelector('.btn-action-commit');
+          if (commitButton) { commitButton.disabled = true; commitButton.dataset.committed = '1'; commitButton.textContent = 'Committed'; }
+          toolbarUI.clearActiveTool();
+          return;
+        }
+        if (cmd === 'FEATURE_LOFT' && data === null) {
+          const sketches = Object.values(currentDocument?.parts || {}).filter((part) => part.params?.is_parametric_sketch);
+          const selectedSketchIds = Array.from(selectedPartIds).filter((id) => sketches.some((part) => part.part_id === id));
+          if (selectedSketchIds.length >= 2) {
+            actionPane.mountToolForm(tool);
+            const hint = document.createElement('div');
+            hint.style.cssText = 'margin:8px 0;padding:8px;border:1px solid rgba(56,189,248,.28);border-radius:6px;background:rgba(56,189,248,.07);font-size:10px;line-height:1.45;color:var(--text-muted);';
+            hint.textContent = `${selectedSketchIds.length} section sketches selected. Loft will use them in DAG selection order; each sketch must contain exactly one closed profile.`;
+            const form = actionPane.container?.querySelector('.action-form');
+            const slot = form?.querySelector('#action-pane-result-slot');
+            if (form) form.insertBefore(hint, slot || null);
+            actionPane.showStatus(tool, 'Loft sections ready for configuration.', 'info');
+            return;
+          }
+          // With fewer than two sketch sections, Loft falls back to viewport
+          // edge sections. Open selected edges produce a surface; closed wires
+          // can produce a solid when Create Solid Body is enabled.
+          actionPane.mountToolForm(tool, { solid: false, ruled_surface: false });
+          featurePickState = { command: cmd, mode: 'edge', partId: activePartId || (selectedPartIds.size ? Array.from(selectedPartIds)[0] : null) };
+          if (inputCtrl) {
+            inputCtrl.csnapEnabled = true;
+            inputCtrl.clearSelection();
+            inputCtrl.setFilter('edge');
+          }
+          currentSelFilter = 'EDGE';
+          if (treeSelMode) treeSelMode.textContent = currentSelFilter;
+          document.querySelectorAll('[id^="btn-sel-"]').forEach((button) => button.classList.remove('active'));
+          document.getElementById('btn-sel-edge')?.classList.add('active');
+          const form = actionPane.container?.querySelector('.action-form');
+          const hint = document.createElement('div');
+          hint.id = 'gp3d-feature-selection-hint';
+          hint.style.cssText = 'margin:8px 0;padding:8px;border:1px solid rgba(56,189,248,.28);border-radius:6px;background:rgba(56,189,248,.07);font-size:10px;line-height:1.45;color:var(--text-muted);';
+          hint.textContent = 'EDGE LOFT · Select one closed edge ring, or two/three compatible section edges on the same body. Commit when ready.';
+          const slot = form?.querySelector('#action-pane-result-slot');
+          if (form) form.insertBefore(hint, slot || null);
+          actionPane.showStatus(tool, 'Viewport is waiting for Loft section edges.', 'info');
+          return;
+        }
+        if (cmd === 'FEATURE_SWEEP' && data === null) {
+          const sketches = Object.values(currentDocument?.parts || {}).filter((part) => part.params?.is_parametric_sketch);
+          const hasClosed = (part) => (part.params?.sketch_entities_uv || []).some((entity) => {
+            const kind = String(entity?.kind || '').toUpperCase();
+            return ['RECT', 'SQUARE', 'CIRCLE', 'POLYGON'].includes(kind) || (kind === 'POLYLINE' && !!entity.closed);
+          });
+          const hasOpen = (part) => (part.params?.sketch_entities_uv || []).some((entity) => {
+            const kind = String(entity?.kind || '').toUpperCase();
+            return kind === 'LINE' || (kind === 'POLYLINE' && !entity.closed);
+          });
+          const profiles = sketches.filter(hasClosed);
+          const paths = sketches.filter(hasOpen);
+          const selectedSketchIds = Array.from(selectedPartIds);
+          const selectedProfile = profiles.find((part) => selectedSketchIds.includes(part.part_id)) || profiles[0];
+          const selectedPath = paths.find((part) => selectedSketchIds.includes(part.part_id) && part.part_id !== selectedProfile?.part_id) || paths.find((part) => part.part_id !== selectedProfile?.part_id);
+          if (!profiles.length || !paths.length) {
+            actionPane.showStatus(tool, 'Sweep needs two committed sketches: one with a closed profile (circle/rectangle/polygon) and one with an open line or polyline guide. Finish both sketches first.', 'error');
+            return;
+          }
+          const sweepTool = { ...tool, schema: [
+            { key: 'profile_sketch_id', label: 'Closed Profile Sketch', type: 'select', options: profiles.map((part) => ({ value: part.part_id, label: part.name || part.part_id })), default: selectedProfile?.part_id || profiles[0].part_id },
+            { key: 'path_sketch_id', label: 'Open Guide Sketch', type: 'select', options: paths.filter((part) => part.part_id !== selectedProfile?.part_id).map((part) => ({ value: part.part_id, label: part.name || part.part_id })), default: selectedPath?.part_id || paths.find((part) => part.part_id !== selectedProfile?.part_id)?.part_id || paths[0].part_id },
+            { key: 'twist_angle_deg', label: 'Twist Angle (°)', type: 'number', default: 0, step: 5 },
+          ] };
+          actionPane.mountToolForm(sweepTool, {
+            profile_sketch_id: selectedProfile?.part_id || profiles[0].part_id,
+            path_sketch_id: selectedPath?.part_id || paths.find((part) => part.part_id !== selectedProfile?.part_id)?.part_id || paths[0].part_id,
+            twist_angle_deg: 0,
+          });
+          const hint = document.createElement('div');
+          hint.style.cssText = 'margin:8px 0;padding:8px;border:1px solid rgba(56,189,248,.28);border-radius:6px;background:rgba(56,189,248,.07);font-size:10px;line-height:1.45;color:var(--text-muted);';
+          hint.textContent = 'Choose one closed Draft profile and one open Line/Polyline guide. The profile must sit at the beginning of the guide and be normal to its tangent. Non-zero twist is not enabled in this build.';
+          const form = actionPane.container?.querySelector('.action-form');
+          const slot = form?.querySelector('#action-pane-result-slot');
+          if (form) form.insertBefore(hint, slot || null);
+          return;
+        }
+        if (cmd === 'FEATURE_POCKET' && data === null) {
+          const parts = Object.values(currentDocument?.parts || {});
+          const isClosedProfile = (entity) => {
+            const kind = String(entity?.kind || '').toUpperCase();
+            return ['RECT', 'SQUARE', 'CIRCLE', 'POLYGON'].includes(kind)
+              || (kind === 'POLYLINE' && !!entity.closed);
+          };
+          const sketches = parts.filter((part) => {
+            const p = part.params || {};
+            return p.is_parametric_sketch && Array.isArray(p.sketch_entities_uv) && p.sketch_entities_uv.some(isClosedProfile);
+          });
+          const bodies = parts.filter((part) => {
+            const p = part.params || {};
+            return part.mesh_type !== 'sketch' && !p.is_parametric_sketch && !p.is_sketch_plane && p.ghost !== true;
+          });
+          if (!sketches.length) {
+            actionPane.showStatus(tool, 'No closed sketch profiles are available. Finish a sketch containing a circle, square, rectangle or closed polygon first; its Draft Objects will appear under the sketch in the DAG.', 'error');
+            return;
+          }
+          if (!bodies.length) {
+            actionPane.showStatus(tool, 'Create or import a solid body before starting Pocket.', 'error');
+            return;
+          }
+          const selectedDrafts = (assemblyTree?.getSelectedDraftObjects?.() || []).filter((node) => node.type === 'DRAFT_OBJECT');
+          const selectedSketchId = selectedDrafts.length && selectedDrafts.every((node) => node.parentPartId === selectedDrafts[0].parentPartId)
+            ? selectedDrafts[0].parentPartId : null;
+          const preferredBody = bodies.find((part) => part.part_id === activePartId) || bodies[0];
+          const preferredSketch = sketches.find((part) => part.part_id === selectedSketchId) || sketches[0];
+          const schema = [
+            { key: 'target_part_id', label: 'Target Body', type: 'select', options: bodies.map((part) => ({ value: part.part_id, label: part.name || part.part_id })), default: preferredBody.part_id },
+            { key: 'sketch_id', label: 'Profile Sketch', type: 'select', options: sketches.map((part) => ({ value: part.part_id, label: `${part.name || part.part_id} · ${part.params.closed_profile_count ?? part.params.sketch_entities_uv.filter(isClosedProfile).length} closed` })), default: preferredSketch.part_id },
+            { key: 'depth_mm', label: 'Pocket Depth (mm)', type: 'number', default: 20, min: 0.1, step: 1 },
+            { key: 'through_all', label: 'Through All', type: 'boolean', default: false },
+            { key: 'reverse_direction', label: 'Reverse Direction', type: 'boolean', default: false },
+          ];
+          const selectedDraftIds = selectedDrafts.filter((node) => node.parentPartId === preferredSketch.part_id).map((node) => node.id);
+          const pocketTool = { ...tool, schema };
+          actionPane.mountToolForm(pocketTool, {
+            target_part_id: preferredBody.part_id, sketch_id: preferredSketch.part_id,
+            depth_mm: 20, through_all: false, reverse_direction: false, draft_object_ids: selectedDraftIds
+          });
+          if (typeof window.__gp3dPreviewPocket === 'function') {
+            window.__gp3dPreviewPocket({
+              sketch_id: preferredSketch.part_id, target_part_id: preferredBody.part_id,
+              draft_object_ids: selectedDraftIds, depth_mm: 20
+            });
+          }
+          const hint = document.createElement('div');
+          hint.style.cssText = 'margin:8px 0;padding:8px;border:1px solid rgba(245,158,11,.3);border-radius:6px;background:rgba(245,158,11,.07);font-size:10px;line-height:1.4;color:var(--text-muted);';
+          hint.textContent = selectedDraftIds.length
+            ? `${selectedDraftIds.length} selected Draft Object profile(s) will be cut. Change the sketch or selection to use all closed profiles.`
+            : 'Select a Draft Object in the DAG to cut only that profile, or leave none selected to cut every closed profile in the sketch.';
+          const form = actionPane.container?.querySelector('.action-form');
+          const slot = form?.querySelector('#action-pane-result-slot');
+          if (form) form.insertBefore(hint, slot || null);
+          return;
+        }
+        if (cmd === 'FEATURE_POCKET' && data && (data.status === 'error' || data.error)) {
+          window.__gp3dClearPocketPreview?.();
+          actionPane.showStatus(tool, data.error || 'Pocket failed; the source body was not modified.', 'error');
+          return;
+        }
+        if (cmd === 'FEATURE_POCKET' && data && data.document) {
+          syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+          window.__gp3dClearPocketPreview?.();
+          if (data.modified_part_id) {
+            activePartId = data.modified_part_id;
+            assemblyTree.setSelected(activePartId);
+          }
+          actionPane.showResult({
+            title: tool.label || cmd, message: data.message || 'Sketch-driven Pocket committed.',
+            metrics: data.metrics || { 'B-Rep committed': data.brep_committed ? 'Yes' : 'No' },
+            codeText: data.python_command || null
+          });
+          const commitButton = actionPane.container?.querySelector('.btn-action-commit');
+          if (commitButton) commitButton.disabled = true;
+          toolbarUI.clearActiveTool();
+          return;
+        }
+        if (Object.prototype.hasOwnProperty.call(featurePickModes, cmd) && data === null) {
+          const mode = featurePickModes[cmd];
+          const retainedPartId = activePartId || (selectedPartIds.size ? Array.from(selectedPartIds)[0] : null);
+          featurePickState = { command: cmd, mode, partId: retainedPartId };
+          actionPane.mountToolForm(tool);
+          if (inputCtrl) {
+            inputCtrl.csnapEnabled = true;
+            inputCtrl.clearSelection();
+            activePartId = retainedPartId;
+            inputCtrl.setFilter(mode);
+          }
+          currentSelFilter = mode.toUpperCase();
+          if (treeSelMode) treeSelMode.textContent = currentSelFilter;
+          document.querySelectorAll('[id^="btn-sel-"]').forEach((button) => button.classList.remove('active'));
+          document.getElementById(`btn-sel-${mode}`)?.classList.add('active');
+          const form = actionPane.container?.querySelector('.action-form');
+          const hint = document.createElement('div');
+          hint.id = 'gp3d-feature-selection-hint';
+          hint.style.cssText = 'margin:8px 0;padding:8px 9px;border-radius:6px;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.24);font-size:11px;line-height:1.4;color:var(--text-muted);';
+          hint.textContent = mode === 'edge'
+            ? 'EDGE PICKING ACTIVE · Click one or more edges in the viewport. Shift-click adds edges. Commit when ready.'
+            : 'FACE PICKING ACTIVE · Click a face in the viewport. Commit when ready.';
+          const resultSlot = form?.querySelector('#action-pane-result-slot');
+          if (form) form.insertBefore(hint, resultSlot || null);
+          actionPane.showStatus(tool, mode === 'edge' ? 'Viewport is waiting for edge selection.' : 'Viewport is waiting for face selection.', 'info');
+          return;
+        }
+        if (['FEATURE_LOFT', 'FEATURE_SWEEP', 'FEATURE_RULED_SURFACE'].includes(cmd) && data && (data.status === 'error' || data.error)) {
+          actionPane.showStatus(tool, data.error || `${tool.label || cmd} failed; no geometry was changed.`, 'error');
+          return;
+        }
+        if (cmd === 'FEAT_XSECTION' && data && (data.status === 'error' || data.error)) {
+          actionPane.showStatus(tool, data.error || 'Cross-section failed; no DAG nodes were changed.', 'error');
+          return;
+        }
+        if (cmd === 'FEAT_XSECTION' && data && data.document) {
+          syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+          const targetPartId = data.modified_part_id || data.part_id || activePartId;
+          if (targetPartId) {
+            activePartId = targetPartId;
+            assemblyTree.setExpanded(targetPartId, true);
+            assemblyTree.setSelected(activePartId);
+          }
+          const sliceCount = Array.isArray(data.cross_sections) ? data.cross_sections.length : 0;
+          const edgeCount = Array.isArray(data.cross_sections)
+            ? data.cross_sections.reduce((sum, s) => sum + (s.edge_count || 0), 0)
+            : 0;
+          actionPane.showResult({
+            title: tool.label || 'Cross Section',
+            message: data.message || `Created ${sliceCount} cross-section(s).`,
+            metrics: { 'Sections (N)': sliceCount, 'B-Rep Edges': edgeCount },
+          });
+          if (Array.isArray(data.cross_sections)) {
+            const lines = [];
+            for (const sl of data.cross_sections) {
+              for (const cv of (sl.curves || [])) {
+                if (Array.isArray(cv.points) && cv.points.length >= 2) {
+                  lines.push({ points: cv.points, type: cv.curve_type || 'CURVE' });
+                }
+              }
+            }
+            window.__gp3dXSecOverlay = { lines, selectedKind: 'feature', label: 'Cross-Sections' };
+          }
+          setTimeout(() => {
+            const btn = actionPane.container?.querySelector('.btn-action-commit');
+            if (btn) {
+              btn.dataset.committed = '0';
+              btn.disabled = false;
+              btn.textContent = 'Commit Operation';
+            }
+          }, 0);
+          return;
+        }
+        if (['FEATURE_LOFT', 'FEATURE_SWEEP', 'FEATURE_RULED_SURFACE'].includes(cmd) && data && data.document) {
+          syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+          const resultPartId = data.part_id || data.modified_part_id;
+          if (resultPartId) {
+            activePartId = resultPartId;
+            assemblyTree.setSelected(activePartId);
+          }
+          actionPane.showResult({ title: tool.label || cmd, message: data.message || 'B-Rep feature committed.', metrics: data.metrics || { 'B-Rep committed': data.brep_committed ? 'Yes' : 'No' }, codeText: data.python_command || null });
+          return;
+        }
+        if (Object.prototype.hasOwnProperty.call(featurePickModes, cmd) && data && (data.status === 'error' || data.error)) {
+          actionPane.showStatus(tool, data.error || 'Feature operation failed. Adjust the selection or parameters and retry.', 'error');
+          return;
+        }
+        if (Object.prototype.hasOwnProperty.call(featurePickModes, cmd) && data && data.document) {
+          syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+          if (data.modified_part_id) {
+            activePartId = data.modified_part_id;
+            assemblyTree.setSelected(activePartId);
+          }
+          actionPane.showResult({ title: tool.label || cmd, message: data.message || 'Feature committed to the CAD document.', metrics: data.metrics || { 'B-Rep committed': data.brep_committed ? 'Yes' : 'No' }, codeText: data.python_command || null, stdout: data.stdout || '', stderr: data.stderr || '' });
+          const commitButton = actionPane.container?.querySelector('.btn-action-commit');
+          if (commitButton) commitButton.disabled = true;
+          return;
+        }
         if (cmd === 'VIEW_ISOMETRIC') inputCtrl.setStandardView('iso');
         else if (cmd === 'VIEW_TOP') inputCtrl.setStandardView('top');
         else if (cmd === 'VIEW_FRONT') inputCtrl.setStandardView('front');
@@ -1918,9 +2448,9 @@
               ...tool,
               label: 'New Sketch Plane',
               category: 'Draft Tools',
-              tooltip: 'Choose a base plane or select Custom Plane to auto-switch to the Face Picker and click any planar face as your sketch plane.',
+              tooltip: 'Use the selected Draft Plane, a selected model face, a world plane, or pick a custom planar face.',
               schema: [
-                { key: 'plane_name', label: 'Base Plane', type: 'select', options: ['XY', 'XZ', 'YZ', 'Custom Plane'], default: 'XY' },
+                { key: 'plane_name', label: 'Support Plane', type: 'select', options: ['Selected Plane', 'Selected Face', 'XY', 'XZ', 'YZ', 'Custom Plane'], default: 'Selected Plane' },
                 { key: 'center_x', label: 'Center X (mm)', type: 'number', default: 0, step: 10 },
                 { key: 'center_y', label: 'Center Y (mm)', type: 'number', default: 0, step: 10 },
                 { key: 'center_z', label: 'Center Z (mm)', type: 'number', default: 0, step: 10 },
@@ -1928,20 +2458,39 @@
               ]
             });
             if (typeof window.__gp3dDockSketchPanels === 'function') window.__gp3dDockSketchPanels();
+            // Stage 1 is deliberately user-committed: choose/configure the
+            // support plane here, then click Commit Operation to create the
+            // visible ghost plane and enter drawing mode. The same button is
+            // used again after drawing to harden the DAG Draft Objects.
+            actionPane.setCommitButtonEnabled?.(true);
             const planeSelect = document.getElementById('input-plane_name');
-            if (planeSelect && !planeSelect.dataset.gp3dBound) {
-              planeSelect.dataset.gp3dBound = '1';
-              planeSelect.addEventListener('change', () => {
-                if (planeSelect.value === 'Custom Plane') {
-                  if (typeof _openRightActionPane === 'function') _openRightActionPane();
-                  if (typeof window.__gp3dStartCustomPlanePick === 'function') {
-                    window.__gp3dStartCustomPlanePick();
-                  } else if (typeof inputCtrl !== 'undefined' && inputCtrl.setFilter) {
-                    inputCtrl.setFilter('face');
-                  }
-                }
-              });
+            const selectedCandidates = [activePartId, ...Array.from(selectedPartIds || [])].filter(Boolean);
+            const selectedId = selectedCandidates.find((id) => {
+              const candidate = currentDocument?.parts?.[id];
+              const params = candidate?.params || {};
+              return !!candidate && (
+                params.is_sketch_plane
+                || String(candidate.mesh_type || '').toLowerCase() === 'plane'
+                || !!params.sketch_plane
+                || !!params.plane_basis
+              );
+            });
+            const selectedPart = selectedId && currentDocument?.parts?.[selectedId];
+            const selectedParams = selectedPart?.params || {};
+            const isSelectedDatum = !!selectedPart && (
+              selectedParams.is_sketch_plane
+              || String(selectedPart.mesh_type || '').toLowerCase() === 'plane'
+              || !!selectedParams.sketch_plane
+              || !!selectedParams.plane_basis
+            );
+            const selectedFace = (inputCtrl?.selectedEntities || []).some((item) =>
+              item && item.type === 'face' && Array.isArray(item.point) && Array.isArray(item.normal)
+            );
+            if (planeSelect && planeSelect.value === 'Selected Plane' && !isSelectedDatum && selectedFace) {
+              planeSelect.value = 'Selected Face';
+              if (actionPane.activeParams) actionPane.activeParams.plane_name = 'Selected Face';
             }
+            actionPane.showStatus(tool, 'Choose a support plane, then click Commit Operation to create the ghost plane. Draw your Draft Objects and click Commit Operation again to harden them.', 'info');
             return;
           }
           if (typeof _openRightActionPane === 'function') _openRightActionPane();
@@ -1955,188 +2504,13 @@
             actionPane.showStatus(tool, 'Face Picker active — click any planar face on the model to set it as your sketch plane.', 'info');
             return;
           }
-          const st = window.__gp3dSketchState || (window.__gp3dSketchState = { active: false, tool: 'circle', pending: [], entities: [] });
-          const customBasis = data.plane_name === 'Custom Plane' ? window.__gp3dCustomSketchPlane : null;
-          st.plane = customBasis ? {
-            name: customBasis.label || 'Custom Plane',
-            center: customBasis.origin || [Number(data.center_x || 0), Number(data.center_y || 0), Number(data.center_z || 0)],
-            normal: customBasis.normal,
-            u: customBasis.u,
-            v: customBasis.v,
-            angle_deg: Number(data.angle_deg || 0),
-          } : {
-            name: data.plane_name || 'XY',
-            center: [Number(data.center_x || 0), Number(data.center_y || 0), Number(data.center_z || 0)],
-            angle_deg: Number(data.angle_deg || 0),
-          };
-          st.active = true;
-          const skBanner = document.getElementById('gp3d-sketch-banner');
-          const skOverlay = document.getElementById('gp3d-sketch-overlay');
-          const skStatus = document.getElementById('gp3d-sketch-status');
-          if (skBanner) skBanner.style.display = 'flex';
-          if (skOverlay) {
-            skOverlay.style.display = 'none';
-            skOverlay.style.pointerEvents = 'none';
+          const result = window.__gp3dActivateSketchPlane && window.__gp3dActivateSketchPlane(data);
+          if (!result || result.error) {
+            actionPane.showStatus(tool, (result && result.error) || 'Sketch plane controller is not ready.', 'error');
+            return;
           }
-          // v5: Keep sketch plane as a transient 3D ghost only — no extra plane node in DAG
-          if (typeof draftState !== 'undefined' && st.plane && typeof _buildPlaneBasis === 'function') {
-            const _n = st.plane.normal || (st.plane.name === 'XZ' ? [0, 1, 0] : (st.plane.name === 'YZ' ? [1, 0, 0] : [0, 0, 1]));
-            const _b = _buildPlaneBasis(st.plane.center || [0, 0, 0], _n, st.plane.name || 'Sketch Plane', 200);
-            if (typeof _attachSketchPlane === 'function') _attachSketchPlane(_b, null);
-          }
-          if (skStatus) skStatus.textContent = `Sketch plane ${st.plane.name} (${st.plane.angle_deg}°) active — pick Line / Rect / Circle to draw, Enter to save, Esc to cancel.`;
-          actionPane.showStatus(tool, `Sketch plane ${st.plane.name} (${st.plane.angle_deg}°) established at [${st.plane.center.map(n => Number(n).toFixed(1)).join(', ')}] mm.`, 'success');
-        }
-        else if (cmd.startsWith('SKETCH_')) {
-          const skBanner = document.getElementById('gp3d-sketch-banner');
-          const skStatus = document.getElementById('gp3d-sketch-status');
-          const skOverlay = document.getElementById('gp3d-sketch-overlay');
-          const skCommitBtn = document.getElementById('gp3d-sketch-commit');
-          const skCancelBtn = document.getElementById('gp3d-sketch-cancel');
-          if (!window._gp3dSketchState) {
-            window._gp3dSketchState = { active: false, tool: 'line', pending: [], entities: [] };
-          }
-          const st = window._gp3dSketchState;
-          const kindMap = { SKETCH_LINE: 'line', SKETCH_RECTANGLE: 'rectangle', SKETCH_CIRCLE: 'circle', SKETCH_ARC: 'arc', SKETCH_POLYLINE: 'polyline', SKETCH_POLYGON_DRAFT: 'polygon', SKETCH_ELLIPSE: 'ellipse' };
-          if (kindMap[cmd]) st.tool = kindMap[cmd];
-          const redrawSketch = () => {
-            if (!skOverlay) return;
-            skOverlay.width = window.innerWidth;
-            skOverlay.height = window.innerHeight;
-            const ctx = skOverlay.getContext('2d');
-            ctx.clearRect(0, 0, skOverlay.width, skOverlay.height);
-            // Skip the flat 2D screen-centered ghost plane — the single real 3D plane is rendered by _renderOverlay().
-            if (true) return;
-            const pl = st.plane || { name: 'XY', center: [0, 0, 0], angle_deg: 0, size_mm: 240 };
-            const gx = skOverlay.width * 0.5;
-            const gy = skOverlay.height * 0.5;
-            const half = Math.min(skOverlay.width, skOverlay.height) * 0.28;
-            ctx.save();
-            ctx.translate(gx, gy);
-            ctx.rotate((Number(pl.angle_deg || 0) * Math.PI) / 180);
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-            ctx.setLineDash([6, 4]);
-            ctx.lineWidth = 1.5;
-            ctx.fillRect(-half, -half, half * 2, half * 2);
-            ctx.strokeRect(-half, -half, half * 2, half * 2);
-            ctx.setLineDash([]);
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
-            ctx.lineWidth = 1;
-            const step = half / 4;
-            for (let k = -3; k <= 3; k++) {
-              ctx.beginPath(); ctx.moveTo(k * step, -half); ctx.lineTo(k * step, half); ctx.stroke();
-              ctx.beginPath(); ctx.moveTo(-half, k * step); ctx.lineTo(half, k * step); ctx.stroke();
-            }
-            ctx.fillStyle = '#38bdf8';
-            ctx.font = '600 11px ui-monospace, monospace';
-            ctx.fillText(`GHOST PLANE: ${pl.name} (${Number(pl.angle_deg || 0).toFixed(0)}°) · Center [${(pl.center || [0,0,0]).join(', ')}] mm`, -half + 8, -half + 16);
-            ctx.restore();
-            ctx.strokeStyle = '#38bdf8';
-            ctx.fillStyle = 'rgba(56,189,248,0.14)';
-            ctx.lineWidth = 2;
-            const drawEnt = (e) => {
-              const pts = e.screenPts || [];
-              if (pts.length < 2) return;
-              ctx.beginPath();
-              if (e.kind === 'rectangle') {
-                const x = Math.min(pts[0][0], pts[1][0]), y = Math.min(pts[0][1], pts[1][1]);
-                const w = Math.abs(pts[1][0] - pts[0][0]), h = Math.abs(pts[1][1] - pts[0][1]);
-                ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
-              } else if (e.kind === 'circle') {
-                const r = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
-                ctx.arc(pts[0][0], pts[0][1], r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-              } else {
-                ctx.moveTo(pts[0][0], pts[0][1]);
-                for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-                ctx.stroke();
-              }
-            };
-            st.entities.forEach(drawEnt);
-            if (st.pending.length === 1) {
-              ctx.fillStyle = '#fde047';
-              ctx.beginPath(); ctx.arc(st.pending[0][0], st.pending[0][1], 4, 0, Math.PI * 2); ctx.fill();
-            }
-          };
-          const closeSketch = () => {
-            st.active = false; st.pending = []; st.entities = [];
-            if (skBanner) skBanner.style.display = 'none';
-            if (skOverlay) skOverlay.style.display = 'none';
-            if (typeof _exitDraftMode === 'function') {
-              _exitDraftMode();
-            }
-            if (typeof draftState !== 'undefined') {
-              draftState.plane = null;
-              draftState.active = false;
-              draftState.awaitingFace = false;
-              if (typeof _renderOverlay === 'function') _renderOverlay();
-            }
-          };
-          const commitSketch = async () => {
-            if (!st.entities.length) { closeSketch(); return; }
-            try {
-              const resp = await fetch(`${basePath}/api/toolbar/execute`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  command: 'SKETCH_COMMIT',
-                  params: {
-                    plane: st.plane || { name: 'XY', center: [0, 0, 0], angle_deg: 0 },
-                    parent_plane_id: (st.plane && st.plane.dag_plane_id) || window.__gp3dActiveSketchPlaneId || null,
-                    hide_ghost_plane: true,
-                    sketch_name: (st.plane && st.plane.sketch_name) || window.__gp3dActiveSketchName || `Sketch_${Date.now().toString().slice(-3)}`,
-                    entities: st.entities.map((e) => ({
-                      kind: e.kind,
-                      points: e.screenPts.map(([sx, sy]) => [sx - window.innerWidth * 0.5, window.innerHeight * 0.5 - sy, 0])
-                    }))
-                  }
-                })
-              });
-              const res = await resp.json();
-              if (!resp.ok) throw new Error(res.error || `HTTP ${resp.status}`);
-              if (res.document) {
-                syncRenderRegistryFromDoc(res.document, res.parts_geometry);
-                if (res.part_id) {
-                  activePartId = res.part_id;
-                  assemblyTree.setSelected(res.part_id);
-                  assemblyTree.setExpanded(res.part_id, true);
-                }
-              }
-            } catch (err) {
-              alert(`Save sketch failed: ${err.message}`);
-            } finally {
-              closeSketch();
-            }
-          };
-          if (skOverlay) skOverlay.style.pointerEvents = 'auto';
-          if (!st.active) {
-            st.active = true;
-            if (skBanner) skBanner.style.display = 'flex';
-            if (skOverlay) skOverlay.style.display = 'block';
-            if (!skOverlay.dataset.bound) {
-              skOverlay.dataset.bound = '1';
-              skOverlay.addEventListener('click', (e) => {
-                if (!st.active) return;
-                st.pending.push([e.clientX, e.clientY]);
-                if (st.pending.length >= 2) {
-                  st.entities.push({ kind: st.tool, screenPts: [...st.pending] });
-                  st.pending = [];
-                  if (skStatus) skStatus.textContent = `Sketch Mode · ${st.tool.toUpperCase()} (${st.entities.length} object(s)) · Enter saves · Esc cancels`;
-                }
-                redrawSketch();
-              });
-              window.addEventListener('keydown', (e) => {
-                if (!st.active) return;
-                if (e.key === 'Enter') { e.preventDefault(); commitSketch(); }
-                else if (e.key === 'Escape') { e.preventDefault(); closeSketch(); }
-              });
-              if (skCommitBtn) skCommitBtn.onclick = commitSketch;
-              if (skCancelBtn) skCancelBtn.onclick = closeSketch;
-            }
-          }
-          if (skStatus) skStatus.textContent = `Sketch Mode · ${st.tool.toUpperCase()} (${st.entities.length} object(s)) · Click 2 pts · Enter saves · Esc cancels`;
-          redrawSketch();
-          return;
+          actionPane.setCommitButtonEnabled?.(true);
+          actionPane.showStatus(tool, result.message || 'Sketch plane ready. Choose a drawing tool; Commit Operation will finish the sketch.', 'success');
         }
         else if (data && data.status === 'error' && data.error) {
           alert(data.error);
@@ -2215,9 +2589,10 @@
             'SKETCH_NEW': 'LINE',
             'SKETCH_LINE': 'LINE',
             'SKETCH_RECTANGLE': 'RECT',
+            'SKETCH_SQUARE': 'SQUARE',
             'SKETCH_CIRCLE': 'CIRCLE',
             'SKETCH_POLYLINE': 'POLYLINE',
-            'SKETCH_POLYGON_DRAFT': 'POLYLINE',
+            'SKETCH_POLYGON_DRAFT': 'POLYGON',
             'SKETCH_ARC': 'ARC',
             'SKETCH_ELLIPSE': 'CIRCLE',
           };
@@ -2229,7 +2604,7 @@
             hm = document.createElement('div');
             hm.id = 'gp3d-help-panel';
             hm.className = 'upload-panel-backdrop';
-            hm.innerHTML = `<section class="upload-panel" role="dialog" aria-modal="true"><header class="upload-panel-header"><div><h2>GeoParametric3D Controls</h2><p>Navigation, selection &amp; hotkeys</p></div><button type="button" class="upload-close" id="gp3d-help-close-x">×</button></header><div style="font-size:12px;line-height:1.7;"><div><strong>Left-Drag:</strong> Orbit camera</div><div><strong>Right / Middle-Drag:</strong> Screen-space pan</div><div><strong>Double-Click / Alt+Click:</strong> Set orbit pivot on point</div><div><strong>Shift + Arrows:</strong> Orbit step</div><div><strong>Ctrl + Arrows:</strong> Screen-space pan step</div><div><strong>Scroll Wheel:</strong> Proportional zoom</div><div><strong>R / F:</strong> Isometric reset / Zoom to fit</div><div><strong>1 / 2 / 3 / 4:</strong> Pick Part / Face / Edge / Vertex</div><div><strong>Ctrl+Click / Shift+Arrows in DAG:</strong> Multi-part select</div><div><strong>Ctrl+Z / Ctrl+Y:</strong> Undo / Redo</div></div><div class="upload-actions"><button type="button" class="upload-primary" id="gp3d-help-close-btn">Close</button></div></section>`;
+            hm.innerHTML = `<section class="upload-panel" role="dialog" aria-modal="true"><header class="upload-panel-header"><div><h2>GeoParametric3D Controls</h2><p>Navigation, selection &amp; hotkeys</p></div><button type="button" class="upload-close" id="gp3d-help-close-x">×</button></header><div style="font-size:12px;line-height:1.7;"><div><strong>Left-Drag:</strong> Orbit camera</div><div><strong>Right / Middle-Drag:</strong> Screen-space pan</div><div><strong>Double-Click / Alt+Click:</strong> Set orbit pivot on point</div><div><strong>Shift + Arrows:</strong> Orbit step</div><div><strong>Ctrl + Arrows:</strong> Screen-space pan step</div><div><strong>Scroll Wheel:</strong> Proportional zoom</div><div><strong>R / F:</strong> Isometric reset / Zoom to fit</div><div><strong>1 / 2 / 3 / 4:</strong> Pick Part / Face / Edge / Vertex</div><div><strong>Shift + Left-Drag:</strong> Blue box selects using the active Part / Face / Edge / Vertex filter; left-to-right encloses, right-to-left crosses</div><div><strong>Ctrl+C / Ctrl+V:</strong> Copy / paste selected CAD features as independent DAG objects</div><div><strong>Ctrl+Click / Shift+Arrows in DAG:</strong> Multi-part select</div><div><strong>Ctrl+Z / Ctrl+Y:</strong> Undo / Redo</div></div><div class="upload-actions"><button type="button" class="upload-primary" id="gp3d-help-close-btn">Close</button></div></section>`;
             document.body.appendChild(hm);
             const closeHelp = () => { hm.hidden = true; hm.style.display = 'none'; };
             hm.querySelector('#gp3d-help-close-x').addEventListener('click', closeHelp);
@@ -2243,7 +2618,7 @@
         else if (cmd === 'SKETCH_TRIM') {
           if (draftState && draftState.shapes && draftState.shapes.length > 0) {
             const removed = draftState.shapes.pop();
-            if (typeof redrawOverlay === 'function') redrawOverlay();
+            _sketchGeometryChanged();
             actionPane.showStatus(tool, `Trimmed last sketch entity (${removed.kind || 'segment'}). ${draftState.shapes.length} remaining.`, 'success');
           } else {
             actionPane.showStatus(tool, 'No active sketch entities to trim.', 'info');
@@ -2266,7 +2641,7 @@
               if (copy2.r !== undefined) { copy2.r = Math.max(1, copy2.r - dist); }
               draftState.shapes.push(copy2);
             }
-            if (typeof redrawOverlay === 'function') redrawOverlay();
+            _sketchGeometryChanged();
             actionPane.showStatus(tool, `Offset applied (${dist} mm${both ? ', both sides' : ''}).`, 'success');
           } else {
             actionPane.showStatus(tool, 'Draw a sketch entity first before applying Offset.', 'info');
@@ -2306,7 +2681,7 @@
     const sketchHud = document.createElement('div');
     sketchHud.id = 'gp3d-sketch-hud';
     sketchHud.style.cssText = 'display:none;flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px;border-radius:8px;background:rgba(15,23,42,0.82);border:1px solid rgba(56,189,248,0.55);color:#e6edf3;font-size:11px;';
-    sketchHud.innerHTML = `<div class="gp3d-sketch-card-title"><span>Sketch Directions</span><span>Active</span></div><span id="gp3d-sketch-label">Sketch Active</span><div class="gp3d-sketch-btn-row"><button type="button" id="gp3d-sketch-default-xy" style="display:none;background:transparent;border:1px solid #38bdf8;color:#38bdf8;border-radius:5px;padding:4px 8px;cursor:pointer;font-size:11px;">Use Front XY</button><button type="button" id="gp3d-sketch-clear" style="background:transparent;border:1px solid rgba(148,163,184,0.4);color:inherit;border-radius:5px;padding:4px 8px;cursor:pointer;font-size:11px;">Clear</button><button type="button" id="gp3d-sketch-exit" style="background:#0ea5e9;border:0;color:#fff;border-radius:5px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;">Finish Sketch</button></div>`;
+    sketchHud.innerHTML = `<div class="gp3d-sketch-card-title"><span>Sketch Directions</span><span>Active</span></div><span id="gp3d-sketch-label">Sketch Active</span><span id="gp3d-sketch-dag-status" style="font-size:10px;color:#fbbf24;">Draft Objects will appear in the DAG as they are placed.</span><div class="gp3d-sketch-btn-row"><button type="button" id="gp3d-sketch-default-xy" style="display:none;background:transparent;border:1px solid #38bdf8;color:#38bdf8;border-radius:5px;padding:4px 8px;cursor:pointer;font-size:11px;">Use Front XY</button><button type="button" id="gp3d-sketch-clear" style="background:transparent;border:1px solid rgba(148,163,184,0.4);color:inherit;border-radius:5px;padding:4px 8px;cursor:pointer;font-size:11px;">Clear</button><button type="button" id="gp3d-sketch-save" style="background:#059669;border:0;color:#fff;border-radius:5px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;">Commit Sketch</button><button type="button" id="gp3d-sketch-exit" style="background:#7f1d1d;border:1px solid #f87171;color:#fff;border-radius:5px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;">Cancel</button></div>`;
 
     function _ensureSketchPaneSlot() {
       let slot = document.getElementById('gp3d-sketch-pane-slot');
@@ -2338,13 +2713,99 @@
     const draftState = {
       active: false,
       awaitingFace: false,
-      tool: null, // 'LINE' | 'RECT' | 'CIRCLE' | 'POLYLINE' | 'ARC' | null
+      tool: null, // 'LINE' | 'RECT' | 'CIRCLE' | 'POLYLINE' | 'POLYGON' | 'ARC' | null
       plane: null, // { origin:[x,y,z], normal:[x,y,z], u:[x,y,z], v:[x,y,z], size:number, label:string }
       shapes: [],  // shapes stored in 2D sketch-plane (u, v) coordinates
+      previewShapes: null, // saved closed profiles shown by a transient feature preview
       dragStart: null,
       cursor: null,
       polyPts: [],
+      pocketPreview: null,
+      sessionId: null,
+      sessionName: null,
+      sessionPartId: null,
+      sessionSyncQueue: Promise.resolve(),
+      sessionSyncVersion: 0,
+      supportPlanePartId: null,
     };
+
+    function _newSketchSessionId() {
+      const suffix = Math.random().toString(36).slice(2, 10);
+      return `sketch_${Date.now()}_${suffix}`;
+    }
+
+    function _currentSketchEntities() {
+      const entities = draftState.shapes.map((entity) => JSON.parse(JSON.stringify(entity)));
+      if ((draftState.tool === 'POLYLINE' && draftState.polyPts.length >= 2)
+          || (draftState.tool === 'POLYGON' && draftState.polyPts.length >= 3)) {
+        entities.push({
+          kind: draftState.tool,
+          pts: draftState.polyPts.map((point) => point.slice()),
+          closed: draftState.tool === 'POLYGON',
+        });
+      }
+      return entities;
+    }
+
+    function _queueSketchDraftDagSync(entitiesOverride = null) {
+      if (!draftState.sessionId || !draftState.plane) return Promise.resolve(null);
+      const sessionId = draftState.sessionId;
+      const version = ++draftState.sessionSyncVersion;
+      const entities = entitiesOverride === null
+        ? _currentSketchEntities()
+        : JSON.parse(JSON.stringify(entitiesOverride));
+      const plane = {
+        name: draftState.plane.label || 'Custom Plane',
+        origin: draftState.plane.origin,
+        center: draftState.plane.origin,
+        normal: draftState.plane.normal,
+        u: draftState.plane.u,
+        v: draftState.plane.v,
+      };
+      const status = sketchHud.querySelector('#gp3d-sketch-dag-status');
+      if (status) status.textContent = `${entities.length} Draft Object(s) · ${entities.length ? 'syncing to DAG…' : 'clearing preview…'}`;
+
+      draftState.sessionSyncQueue = draftState.sessionSyncQueue
+        .catch(() => null)
+        .then(async () => {
+          const response = await fetch(`${basePath}/api/toolbar/execute`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              command: 'SKETCH_DRAFT_SYNC',
+              params: {
+                session_id: sessionId,
+                sketch_name: draftState.sessionName || 'Sketch In Progress',
+                plane,
+                entities,
+              },
+            }),
+          });
+          const result = await response.json();
+          if (!response.ok || result.status === 'error') {
+            throw new Error(result.error || `HTTP ${response.status}`);
+          }
+          if (version === draftState.sessionSyncVersion) {
+            if (result.document) syncRenderRegistryFromDoc(result.document, result.parts_geometry);
+            draftState.sessionPartId = result.part_id || null;
+            if (status) status.textContent = `${result.draft_object_count || 0} Draft Object(s) · visible in Feature History & DAG`;
+          }
+          return result;
+        })
+        .catch((error) => {
+          if (version === draftState.sessionSyncVersion) {
+            if (status) status.textContent = 'DAG preview sync failed';
+            actionPane.showStatus('Sketch Draft Objects', String(error.message || error), 'error');
+          }
+          return null;
+        });
+      return draftState.sessionSyncQueue;
+    }
+
+    function _sketchGeometryChanged() {
+      _renderOverlay();
+      _queueSketchDraftDagSync();
+    }
 
     function _buildPlaneBasis(origin, normal, label = 'Face Plane', size = 200) {
       let nx = Number(normal[0]) || 0, ny = Number(normal[1]) || 0, nz = Number(normal[2]) || 0;
@@ -2372,46 +2833,36 @@
 
     function _screenToPlaneUV(sx, sy) {
       const pl = draftState.plane;
-      if (!pl) return [sx, sy];
+      if (!pl) return null;
       const w = sketchCanvas.width || 1, h = sketchCanvas.height || 1;
       const xNdc = (2.0 * sx) / w - 1.0;
       const yNdc = -(2.0 * sy) / h + 1.0;
       const pv = _mulMat4(projMatrix, viewMatrix);
-      // Invert 4x4 pv using helper inside inputCtrl if available, else fallback inline
       const inv = new Float32Array(16);
-      const m = pv;
-      const b00=m[0]*m[5]-m[1]*m[4], b01=m[0]*m[6]-m[2]*m[4], b02=m[0]*m[7]-m[3]*m[4];
-      const b03=m[1]*m[6]-m[2]*m[5], b04=m[1]*m[7]-m[3]*m[5], b05=m[2]*m[7]-m[3]*m[6];
-      const b06=m[8]*m[13]-m[9]*m[12], b07=m[8]*m[14]-m[10]*m[12], b08=m[8]*m[15]-m[11]*m[12];
-      const b09=m[9]*m[14]-m[10]*m[13], b10=m[9]*m[15]-m[11]*m[13], b11=m[10]*m[15]-m[11]*m[14];
-      let det = b00*b11 - b01*b10 + b02*b09 + b03*b08 - b04*b07 + b05*b06;
-      if (!det) return [0, 0];
-      det = 1.0 / det;
-      inv[0]=(m[5]*b11-m[6]*b10+m[7]*b09)*det; inv[1]=(m[2]*b10-m[1]*b11-m[3]*b09)*det;
-      inv[2]=(m[13]*b05-m[14]*b04+m[15]*b03)*det; inv[3]=(m[10]*b04-m[9]*b05-m[11]*b03)*det;
-      inv[4]=(m[6]*b08-m[4]*b11-m[7]*b07)*det; inv[5]=(m[0]*b11-m[2]*b08+m[3]*b07)*det;
-      inv[6]=(m[14]*b01-m[12]*b05-m[15]*b02)*det; inv[7]=(m[8]*b05-m[10]*b01+m[11]*b02)*det;
-      inv[8]=(m[4]*b10-m[5]*b08+m[7]*b06)*det; inv[9]=(m[1]*b08-m[0]*b10-m[3]*b06)*det;
-      inv[10]=(m[12]*b04-m[13]*b02+m[15]*b00)*det; inv[11]=(m[9]*b02-m[8]*b04-m[11]*b00)*det;
-      inv[12]=(m[5]*b07-m[4]*b09-m[6]*b06)*det; inv[13]=(m[0]*b09-m[1]*b07+m[2]*b06)*det;
-      inv[14]=(m[13]*b01-m[12]*b03-m[14]*b00)*det; inv[15]=(m[8]*b03-m[9]*b01+m[10]*b00)*det;
+      // Reuse the same tested column-major matrix inversion used by viewport raycasting.
+      if (!Matrix4.invert(inv, pv)) return null;
       const unproj = (z) => {
         const rx = inv[0]*xNdc + inv[4]*yNdc + inv[8]*z + inv[12];
         const ry = inv[1]*xNdc + inv[5]*yNdc + inv[9]*z + inv[13];
         const rz = inv[2]*xNdc + inv[6]*yNdc + inv[10]*z + inv[14];
         const rw = inv[3]*xNdc + inv[7]*yNdc + inv[11]*z + inv[15];
+        if (!Number.isFinite(rw) || Math.abs(rw) < 1e-10) return null;
         return [rx/rw, ry/rw, rz/rw];
       };
-      const p0 = unproj(0), p1 = unproj(1);
+      // OpenGL NDC depth is [-1, +1], matching Matrix4.perspective().
+      const p0 = unproj(-1), p1 = unproj(1);
+      if (!p0 || !p1) return null;
       const dx = p1[0]-p0[0], dy = p1[1]-p0[1], dz = p1[2]-p0[2];
       const denom = pl.normal[0]*dx + pl.normal[1]*dy + pl.normal[2]*dz;
-      if (Math.abs(denom) < 1e-6) return [0, 0];
+      if (!Number.isFinite(denom) || Math.abs(denom) < 1e-8) return null;
       const t = ((pl.origin[0]-p0[0])*pl.normal[0] + (pl.origin[1]-p0[1])*pl.normal[1] + (pl.origin[2]-p0[2])*pl.normal[2]) / denom;
+      if (!Number.isFinite(t) || t < 0 || t > 1) return null;
       const hit = [p0[0]+dx*t - pl.origin[0], p0[1]+dy*t - pl.origin[1], p0[2]+dz*t - pl.origin[2]];
-      return [
+      const uv = [
         hit[0]*pl.u[0] + hit[1]*pl.u[1] + hit[2]*pl.u[2],
         hit[0]*pl.v[0] + hit[1]*pl.v[1] + hit[2]*pl.v[2],
       ];
+      return uv.every(Number.isFinite) ? uv : null;
     }
     const boxSelect = { active: false, x0: 0, y0: 0, x1: 0, y1: 0 };
 
@@ -2429,11 +2880,18 @@
       const w = sketchCanvas.width, h = sketchCanvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      if (draftState.active && draftState.plane) {
+      if ((draftState.active || draftState.pocketPreview) && draftState.plane) {
         const pl = draftState.plane;
         const pv = _mulMat4(projMatrix, viewMatrix);
         const half = pl.size || 200;
-        const proj = (u, v) => _projectPointToScreen(_planeToWorld(pl, u, v), pv, w, h);
+        const proj = (u, v, normalOffset = 0) => {
+          const point = _planeToWorld(pl, u, v);
+          const n = pl.normal || [0, 0, 1];
+          point[0] += Number(n[0] || 0) * normalOffset;
+          point[1] += Number(n[1] || 0) * normalOffset;
+          point[2] += Number(n[2] || 0) * normalOffset;
+          return _projectPointToScreen(point, pv, w, h);
+        };
 
         // Draw translucent 3D face-attached sketch grid
         ctx.save();
@@ -2477,8 +2935,15 @@
           if (s.kind === 'LINE') {
             const p0 = proj(s.u0, s.v0), p1 = proj(s.u1, s.v1);
             if (p0 && p1) { ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); }
-          } else if (s.kind === 'RECT') {
-            const pts = [proj(s.u0, s.v0), proj(s.u1, s.v0), proj(s.u1, s.v1), proj(s.u0, s.v1)];
+          } else if (s.kind === 'RECT' || s.kind === 'SQUARE') {
+            let u1 = s.u1, v1 = s.v1;
+            if (s.kind === 'SQUARE') {
+              const du = u1 - s.u0, dv = v1 - s.v0;
+              const side = Math.min(Math.abs(du), Math.abs(dv));
+              u1 = s.u0 + Math.sign(du || 1) * side;
+              v1 = s.v0 + Math.sign(dv || 1) * side;
+            }
+            const pts = [proj(s.u0, s.v0), proj(u1, s.v0), proj(u1, v1), proj(s.u0, v1)];
             if (pts.every(Boolean)) {
               ctx.moveTo(pts[0][0], pts[0][1]);
               for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
@@ -2494,22 +2959,100 @@
               if (!p) continue;
               if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
             }
-          } else if (s.kind === 'POLYLINE' && s.pts && s.pts.length > 1) {
+          } else if ((s.kind === 'POLYLINE' || s.kind === 'POLYGON') && s.pts && s.pts.length > 1) {
             s.pts.forEach((uv, i) => {
               const p = proj(uv[0], uv[1]);
               if (!p) return;
               if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
             });
+            if (s.kind === 'POLYGON' || s.closed) ctx.closePath();
           }
           ctx.stroke();
           ctx.restore();
         };
 
-        for (const s of draftState.shapes) drawShapeUV(s, '#38bdf8', false);
-        if (draftState.cursor) {
+        const displayShapes = draftState.pocketPreview && Array.isArray(draftState.previewShapes)
+          ? draftState.previewShapes : draftState.shapes;
+        for (const s of displayShapes) drawShapeUV(s, '#38bdf8', false);
+
+        // Pocket preview is a lightweight projected cutter ghost. It is only a
+        // transient overlay; the exact Boolean is evaluated by OCP on commit.
+        if (draftState.pocketPreview) {
+          const preview = draftState.pocketPreview;
+          const depth = Math.max(0.1, Number(preview.depth_mm || 20));
+          const offset = preview.reverse_direction ? depth : -depth;
+          const closedProfilePoints = (shape) => {
+            const kind = String(shape.kind || '').toUpperCase();
+            if (kind === 'RECT' || kind === 'SQUARE') {
+              let u1 = Number(shape.u1), v1 = Number(shape.v1);
+              if (kind === 'SQUARE') {
+                const du = u1 - Number(shape.u0), dv = v1 - Number(shape.v0);
+                const side = Math.min(Math.abs(du), Math.abs(dv));
+                u1 = Number(shape.u0) + Math.sign(du || 1) * side;
+                v1 = Number(shape.v0) + Math.sign(dv || 1) * side;
+              }
+              return [[Number(shape.u0), Number(shape.v0)], [u1, Number(shape.v0)], [u1, v1], [Number(shape.u0), v1]];
+            }
+            if (kind === 'CIRCLE') {
+              const u0 = Number(shape.u0), v0 = Number(shape.v0);
+              const radius = Math.hypot(Number(shape.u1) - u0, Number(shape.v1) - v0);
+              return Array.from({ length: 48 }, (_, i) => {
+                const a = Math.PI * 2 * i / 48;
+                return [u0 + radius * Math.cos(a), v0 + radius * Math.sin(a)];
+              });
+            }
+            if ((kind === 'POLYGON' || kind === 'POLYLINE') && shape.closed && Array.isArray(shape.pts) && shape.pts.length >= 3) {
+              return shape.pts.map((p) => [Number(p[0]), Number(p[1])]);
+            }
+            return null;
+          };
+          ctx.save();
+          ctx.strokeStyle = 'rgba(251,191,36,.95)';
+          ctx.fillStyle = 'rgba(251,191,36,.10)';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([5, 3]);
+          for (const shape of displayShapes) {
+            const profile = closedProfilePoints(shape);
+            if (!profile || profile.length < 3) continue;
+            const base = profile.map(([u, v]) => proj(u, v, 0));
+            const far = profile.map(([u, v]) => proj(u, v, offset));
+            if (base.every(Boolean) && far.every(Boolean)) {
+              for (let i = 0; i < profile.length; i++) {
+                const j = (i + 1) % profile.length;
+                ctx.beginPath();
+                ctx.moveTo(base[i][0], base[i][1]);
+                ctx.lineTo(base[j][0], base[j][1]);
+                ctx.lineTo(far[j][0], far[j][1]);
+                ctx.lineTo(far[i][0], far[i][1]);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(base[i][0], base[i][1]);
+                ctx.lineTo(far[i][0], far[i][1]);
+                ctx.stroke();
+              }
+              ctx.beginPath();
+              far.forEach((point, i) => { if (i === 0) ctx.moveTo(point[0], point[1]); else ctx.lineTo(point[0], point[1]); });
+              ctx.closePath();
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+          const previewLabel = `${preview.through_all ? 'THROUGH-ALL' : `${depth.toFixed(1)} mm`} POCKET CUTTER PREVIEW`;
+          ctx.save();
+          ctx.fillStyle = 'rgba(15,23,42,.88)';
+          ctx.fillRect(10, 10, Math.min(w - 20, 220), 22);
+          ctx.fillStyle = '#fbbf24';
+          ctx.font = '10px ui-monospace,monospace';
+          ctx.fillText(previewLabel, 17, 25);
+          ctx.restore();
+        }
+
+        if (draftState.cursor && draftState.active) {
           const [cu, cv] = draftState.cursor;
-          if (draftState.tool === 'POLYLINE' && draftState.polyPts.length > 0) {
-            drawShapeUV({ kind: 'POLYLINE', pts: [...draftState.polyPts, [cu, cv]] }, '#facc15', true);
+          if ((draftState.tool === 'POLYLINE' || draftState.tool === 'POLYGON') && draftState.polyPts.length > 0) {
+            drawShapeUV({ kind: draftState.tool, pts: [...draftState.polyPts, [cu, cv]], closed: draftState.tool === 'POLYGON' }, '#facc15', true);
           } else if (draftState.dragStart) {
             drawShapeUV({ kind: draftState.tool, u0: draftState.dragStart[0], v0: draftState.dragStart[1], u1: cu, v1: cv }, '#facc15', true);
           }
@@ -2534,12 +3077,39 @@
     }
 
     function _attachSketchPlane(planeObj, toolName) {
+      if (!draftState.sessionId) {
+        draftState.sessionId = _newSketchSessionId();
+        draftState.sessionName = `Sketch_${Date.now().toString().slice(-6)}`;
+        draftState.sessionPartId = null;
+        draftState.sessionSyncQueue = Promise.resolve();
+        draftState.sessionSyncVersion = 0;
+      }
       draftState.plane = planeObj;
+      // Keep the original Action Pane command label: Commit Operation.
+      // At this point stage 1 has created the ghost plane; the next click is
+      // stage 2 and hardens the provisional Draft Object DAG. Lock the support
+      // selector so changing it cannot orphan an in-progress session.
+      const supportSelect = document.getElementById('input-plane_name');
+      if (supportSelect) supportSelect.disabled = true;
+      actionPane.setCommitButtonEnabled?.(true);
       draftState.awaitingFace = false;
       draftState.active = true;
       draftState.tool = toolName || draftState.tool || null;
       draftState.dragStart = null;
+      draftState.cursor = null;
       draftState.polyPts = [];
+      // A sketch should open square-on to its support plane. This also avoids
+      // near-parallel projection rays that previously collapsed picks to 0,0.
+      const n = planeObj.normal || [0, 0, 1];
+      const nl = Math.hypot(Number(n[0]), Number(n[1]), Number(n[2])) || 1;
+      const nx = Number(n[0]) / nl, ny = Number(n[1]) / nl, nz = Number(n[2]) / nl;
+      if (inputCtrl && inputCtrl.spherical && inputCtrl.updateCamera) {
+        inputCtrl.target = (planeObj.origin || [0, 0, 0]).map(Number);
+        inputCtrl.spherical.theta = Math.atan2(nx, nz);
+        inputCtrl.spherical.phi = Math.acos(Math.max(-1, Math.min(1, ny)));
+        inputCtrl.updateCamera();
+      }
+      sketchCanvas.style.touchAction = 'none';
       sketchHud.style.display = 'flex';
       const xyBtn = sketchHud.querySelector('#gp3d-sketch-default-xy');
       if (xyBtn) xyBtn.style.display = 'none';
@@ -2549,14 +3119,201 @@
       if (lbl) {
         if (!draftState.tool) {
           lbl.textContent = `Sketch plane (${planeObj.label}) ready — pick Line / Rectangle / Circle / Arc / P-Line to draw`;
-        } else if (draftState.tool === 'POLYLINE') {
-          lbl.textContent = `Sketch (${planeObj.label}): P-Line — click points, double-click/Enter to finish`;
+        } else if (draftState.tool === 'POLYLINE' || draftState.tool === 'POLYGON') {
+          lbl.textContent = `Sketch (${planeObj.label}): ${draftState.tool} — click points, double-click/Enter to finish${draftState.tool === 'POLYGON' ? ' closed profile' : ''}`;
         } else {
           lbl.textContent = `Sketch (${planeObj.label}): ${draftState.tool} — click-drag or 2-click, Esc to finish`;
         }
       }
       _renderOverlay();
     }
+
+    window.__gp3dActivateSketchPlane = function(config = {}) {
+      if (draftState.active && draftState.sessionId) {
+        return { error: 'Commit or Cancel the active sketch before starting another sketch session.' };
+      }
+      const planeName = String(config.plane_name || config.name || 'XY');
+      draftState.supportPlanePartId = null;
+      const size = Math.max(80, Math.min(800, inputCtrl.spherical.radius * 0.25));
+      let basis;
+      if (planeName === 'Custom Plane') {
+        const custom = window.__gp3dCustomSketchPlane;
+        if (!custom) return { requiresFacePick: true, error: 'Pick a model face to establish the custom sketch plane.' };
+        basis = { ...custom, origin: (custom.origin || custom.center || [0, 0, 0]).slice(), size, label: custom.label || 'Custom Plane' };
+      } else if (planeName === 'Selected Face') {
+        const faceHit = (inputCtrl.selectedEntities || []).find((it) => it && it.type === 'face' && it.point && it.normal);
+        if (!faceHit) return { error: 'Select a planar face first, or choose Custom Plane to enter face-pick mode.' };
+        basis = _buildPlaneBasis(faceHit.point, faceHit.normal, faceHit.subEntityId || 'Selected Face', size);
+      } else if (planeName === 'Selected Plane') {
+        const selectedCandidates = [activePartId, ...Array.from(selectedPartIds || [])].filter(Boolean);
+        const selectedId = selectedCandidates.find((id) => {
+          const candidate = currentDocument?.parts?.[id];
+          const params = candidate?.params || {};
+          return !!candidate && (
+            params.is_sketch_plane
+            || String(candidate.mesh_type || '').toLowerCase() === 'plane'
+            || !!params.sketch_plane
+            || !!params.plane_basis
+          );
+        }) || selectedCandidates[0];
+        const selectedPart = selectedId && currentDocument && currentDocument.parts && currentDocument.parts[selectedId];
+        if (!selectedPart) return { error: 'Select the draft plane in the viewport or Feature History & DAG first.' };
+        const p = selectedPart.params || {};
+        if (p.is_sketch_plane || String(selectedPart.mesh_type || '').toLowerCase() === 'plane') {
+          draftState.supportPlanePartId = selectedId;
+        }
+        const stored = p.sketch_plane || p.plane_basis || null;
+        if (stored && (stored.normal || p.normal)) {
+          const source = stored.normal ? stored : p;
+          const origin = source.origin || source.center || selectedPart.position_mm || [0, 0, 0];
+          const normal = source.normal || [0, 0, 1];
+          const base = _buildPlaneBasis(origin, normal, selectedPart.name || 'Selected Plane', size);
+          if (Array.isArray(source.u) && Array.isArray(source.v)) {
+            base.u = source.u.slice(); base.v = source.v.slice();
+          }
+          basis = base;
+        } else if (String(selectedPart.mesh_type || '').toLowerCase() === 'plane') {
+          // The native Draft Plane primitive is a thin XZ slab (local +Y normal).
+          // Reuse its real transform so sketch UVs stay aligned to that visible plane.
+          const r = (selectedPart.rotation_deg || [0, 0, 0]).map((v) => Number(v || 0) * Math.PI / 180);
+          const rotate = (vec) => {
+            const [x, y, z] = vec;
+            const [rx, ry, rz] = r;
+            const x1 = x, y1 = y * Math.cos(rx) - z * Math.sin(rx), z1 = y * Math.sin(rx) + z * Math.cos(rx);
+            const x2 = x1 * Math.cos(ry) + z1 * Math.sin(ry), y2 = y1, z2 = -x1 * Math.sin(ry) + z1 * Math.cos(ry);
+            return [x2 * Math.cos(rz) - y2 * Math.sin(rz), x2 * Math.sin(rz) + y2 * Math.cos(rz), z2];
+          };
+          const origin = (selectedPart.position_mm || [0, 0, 0]).map(Number);
+          const base = _buildPlaneBasis(origin, rotate([0, 1, 0]), selectedPart.name || 'Draft Plane', size);
+          base.u = rotate([1, 0, 0]); base.v = rotate([0, 0, -1]);
+          basis = base;
+        } else {
+          return { error: 'The selected object is not a sketch datum plane. Select a Draft Plane or choose a face.' };
+        }
+      } else {
+        const normals = { XY: [0, 0, 1], XZ: [0, 1, 0], YZ: [1, 0, 0] };
+        if (!normals[planeName]) return { error: `Unsupported sketch plane: ${planeName}` };
+        basis = _buildPlaneBasis(
+          [Number(config.center_x || 0), Number(config.center_y || 0), Number(config.center_z || 0)],
+          normals[planeName], planeName, size
+        );
+      }
+      const angle = Number(config.angle_deg || 0) * Math.PI / 180;
+      if (Math.abs(angle) > 1e-8) {
+        const u = basis.u.slice(), v = basis.v.slice();
+        basis.u = u.map((value, i) => value * Math.cos(angle) + v[i] * Math.sin(angle));
+        basis.v = v.map((value, i) => value * Math.cos(angle) - u[i] * Math.sin(angle));
+      }
+      basis.label = basis.label || planeName;
+      basis.size = size;
+      draftState.shapes = [];
+      draftState.polyPts = [];
+      draftState.cursor = null;
+      draftState.dragStart = null;
+      draftState.tool = null;
+      draftState.sessionId = _newSketchSessionId();
+      draftState.sessionName = `Sketch_${Date.now().toString().slice(-6)}`;
+      draftState.sessionPartId = null;
+      draftState.sessionSyncQueue = Promise.resolve();
+      draftState.sessionSyncVersion = 0;
+      _attachSketchPlane(basis, null);
+      inputCtrl.setFilter('part');
+      currentSelFilter = 'PART';
+      if (treeSelMode) treeSelMode.textContent = currentSelFilter;
+      const st = window.__gp3dSketchState || (window.__gp3dSketchState = { active: false, tool: 'line', pending: [], entities: [] });
+      st.plane = { name: basis.label, center: basis.origin, origin: basis.origin, normal: basis.normal, u: basis.u, v: basis.v, angle_deg: Number(config.angle_deg || 0) };
+      st.active = true;
+      const skBanner = document.getElementById('gp3d-sketch-banner');
+      const skOverlay = document.getElementById('gp3d-sketch-overlay');
+      if (skBanner) skBanner.style.display = 'none';
+      if (skOverlay) { skOverlay.style.display = 'none'; skOverlay.style.pointerEvents = 'none'; }
+      return { ok: true, message: `Sketch plane ${basis.label} established. Choose a drawing tool; the viewport will enter that tool immediately.` };
+    };
+
+    window.__gp3dPreviewPocket = function(config = {}) {
+      const sketchId = String(config.sketch_id || '');
+      const sketchPart = currentDocument?.parts?.[sketchId];
+      const stored = sketchPart?.params || {};
+      if (!stored.is_parametric_sketch || !Array.isArray(stored.sketch_entities_uv) || !stored.sketch_plane) {
+        draftState.pocketPreview = null;
+        _renderOverlay();
+        return { ok: false, error: 'Choose a saved parametric sketch with a valid plane basis.' };
+      }
+      const plane = stored.sketch_plane;
+      const origin = (plane.origin || plane.center || [0, 0, 0]).map(Number);
+      let normal = (plane.normal || [0, 0, 1]).map(Number);
+      const targetId = String(config.target_part_id || '');
+      const target = currentDocument?.parts?.[targetId];
+      const dims = target?.dimensions_mm || [100, 100, 100];
+      const diagonal = Math.hypot(Number(dims[0] || 0), Number(dims[1] || 0), Number(dims[2] || 0));
+      // Match the OCC pocket executor's inward/outward convention. The preview
+      // uses the target's world-space mesh bounds as a low-cost centroid estimate.
+      const targetRender = targetId && renderParts.get(targetId);
+      if (targetRender?.positions?.length >= 8) {
+        const positions = targetRender.positions;
+        const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < positions.length; i += 8) {
+          for (let axis = 0; axis < 3; axis++) {
+            const value = Number(positions[i + axis]);
+            if (!Number.isFinite(value)) continue;
+            lo[axis] = Math.min(lo[axis], value);
+            hi[axis] = Math.max(hi[axis], value);
+          }
+        }
+        if (lo.every(Number.isFinite) && hi.every(Number.isFinite)) {
+          const center = lo.map((value, axis) => (value + hi[axis]) * 0.5);
+          const outwardDot = normal.reduce((sum, value, axis) => sum + value * (origin[axis] - center[axis]), 0);
+          if (outwardDot < 0) normal = normal.map((value) => -value);
+        }
+      }
+      draftState.plane = {
+        origin, normal,
+        u: (plane.u || [1, 0, 0]).map(Number),
+        v: (plane.v || [0, 1, 0]).map(Number),
+        size: Math.max(80, Math.min(800, inputCtrl.spherical.radius * 0.25)),
+        label: plane.name || sketchPart.name || 'Pocket Sketch',
+      };
+      const requestedIds = new Set((config.draft_object_ids || []).map(String));
+      const draftFeatures = Array.isArray(sketchPart.features) ? sketchPart.features : [];
+      let selectedIndexes = null;
+      if (requestedIds.size) {
+        const selectedNodes = draftFeatures.filter((feature) => requestedIds.has(String(feature.feature_id)) && String(feature.type || '').startsWith('DRAFT_'));
+        selectedIndexes = new Set(selectedNodes.map((feature) => Number(feature.parameters?.entity_index)).filter(Number.isInteger));
+      }
+      const allEntities = stored.sketch_entities_uv.map((entity) => JSON.parse(JSON.stringify(entity)));
+      const isClosedProfile = (entity) => {
+        const kind = String(entity?.kind || '').toUpperCase();
+        return ['RECT', 'SQUARE', 'CIRCLE', 'POLYGON'].includes(kind)
+          || (kind === 'POLYLINE' && !!entity.closed);
+      };
+      draftState.previewShapes = allEntities.filter((entity, index) =>
+        isClosedProfile(entity) && (!selectedIndexes || selectedIndexes.has(index))
+      );
+      const previewDims = config.through_all ? Math.max(Number(config.depth_mm || 20), diagonal * 2) : Number(config.depth_mm || 20);
+      draftState.pocketPreview = {
+        depth_mm: Math.max(0.1, Number.isFinite(previewDims) ? previewDims : 20),
+        through_all: !!config.through_all,
+        reverse_direction: !!config.reverse_direction,
+      };
+      draftState.active = false;
+      draftState.awaitingFace = false;
+      draftState.tool = null;
+      sketchCanvas.style.pointerEvents = 'none';
+      sketchCanvas.style.cursor = 'default';
+      sketchHud.style.display = 'none';
+      _renderOverlay();
+      return { ok: true };
+    };
+
+    window.__gp3dClearPocketPreview = function() {
+      draftState.pocketPreview = null;
+      draftState.previewShapes = null;
+      if (!draftState.active) {
+        draftState.plane = null;
+        draftState.shapes = [];
+      }
+      _renderOverlay();
+    };
 
     function _setDraftTool(toolName) {
       draftState.tool = toolName || 'LINE';
@@ -2574,6 +3331,7 @@
       // Require face picker first (with optional Front XY shortcut)
       draftState.awaitingFace = true;
       draftState.active = false;
+      inputCtrl.csnapEnabled = true;
       inputCtrl.setFilter('face');
       sketchCanvas.style.pointerEvents = 'none';
       sketchHud.style.display = 'flex';
@@ -2588,9 +3346,21 @@
       draftState.awaitingFace = false;
       draftState.tool = null;
       draftState.dragStart = null;
+      draftState.cursor = null;
       draftState.polyPts = [];
+      draftState.shapes = [];
+      draftState.plane = null;
+      draftState.pocketPreview = null;
+      draftState.previewShapes = null;
+      draftState.sessionId = null;
+      draftState.sessionName = null;
+      draftState.sessionPartId = null;
+      draftState.sessionSyncQueue = Promise.resolve();
+      draftState.sessionSyncVersion = 0;
+      draftState.supportPlanePartId = null;
       sketchHud.style.display = 'none';
       sketchCanvas.style.pointerEvents = 'none';
+      sketchCanvas.style.cursor = 'default';
       _renderOverlay();
     }
 
@@ -2598,6 +3368,7 @@
       draftState.awaitingFace = true;
       draftState.active = false;
       window.__gp3dCustomSketchPlane = null;
+      inputCtrl.csnapEnabled = true;
       inputCtrl.setFilter('face');
       sketchCanvas.style.pointerEvents = 'none';
       _dockSketchPanels();
@@ -2650,30 +3421,157 @@
       draftState.shapes = [];
       draftState.polyPts = [];
       draftState.dragStart = null;
-      _renderOverlay();
+      _sketchGeometryChanged();
     });
-    sketchHud.querySelector('#gp3d-sketch-exit').addEventListener('click', _exitDraftMode);
+    async function _saveDraftSketch() {
+      if (!draftState.plane || !draftState.sessionId) {
+        const message = 'Create or pick a sketch plane before committing.';
+        actionPane.showStatus('Sketch', message, 'error');
+        return { status: 'error', error: message };
+      }
+      if (draftState.dragStart) {
+        const message = 'The current shape has only its first point. Drag to size it or click a second point before committing.';
+        actionPane.showStatus('Sketch', message, 'error');
+        return { status: 'error', error: message };
+      }
+      const entities = _currentSketchEntities();
+      if (!entities.length) {
+        const message = 'Draw at least one Draft Object before committing.';
+        actionPane.showStatus('Sketch', message, 'error');
+        return { status: 'error', error: message };
+      }
+      const plane = {
+        name: draftState.plane.label || 'Custom Plane',
+        origin: draftState.plane.origin, center: draftState.plane.origin,
+        normal: draftState.plane.normal, u: draftState.plane.u, v: draftState.plane.v,
+      };
+      const commitButton = sketchHud.querySelector('#gp3d-sketch-save');
+      const cancelButton = sketchHud.querySelector('#gp3d-sketch-exit');
+      commitButton.disabled = true;
+      if (cancelButton) cancelButton.disabled = true;
+      const oldLabel = commitButton.textContent;
+      commitButton.textContent = 'Committing…';
+      try {
+        // Wait for all provisional DAG syncs to settle. The final commit also
+        // sends the complete entity set, so it can recover from a missed preview.
+        await draftState.sessionSyncQueue.catch(() => null);
+        const resp = await fetch(`${basePath}/api/toolbar/execute`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            command: 'SKETCH_COMMIT',
+            params: {
+              draft_uv: true,
+              session_id: draftState.sessionId,
+              parent_plane_id: draftState.supportPlanePartId,
+              plane,
+              entities,
+              sketch_name: draftState.sessionName || `Sketch_${Date.now().toString().slice(-5)}`,
+            },
+          }),
+        });
+        const result = await resp.json();
+        if (!resp.ok || result.status === 'error') throw new Error(result.error || `HTTP ${resp.status}`);
+        if (result.document) syncRenderRegistryFromDoc(result.document, result.parts_geometry);
+        if (result.part_id) {
+          activePartId = result.part_id;
+          selectedPartIds = new Set([result.part_id]);
+          assemblyTree.setSelected(result.part_id);
+          assemblyTree.setExpanded(result.part_id, true);
+        }
+        _exitDraftMode();
+        actionPane.showResult({
+          title: 'Sketch Committed',
+          message: result.message || 'Draft Objects hardened in the document DAG; sketch plane hidden.',
+          metrics: result.metrics || { 'Draft Objects': result.draft_object_count || 0, 'Closed Profiles': result.sketch_profile_count || 0 },
+          codeText: result.python_command || null,
+        });
+        // Also mark the pane button when Commit Sketch was invoked from the
+        // small sketch HUD rather than the main Action Pane button.
+        actionPane.markCommitComplete?.('Committed');
+        return { ...result, status: 'success' };
+      } catch (err) {
+        const message = String(err.message || err);
+        actionPane.showStatus('Sketch Commit Failed', message, 'error');
+        return { status: 'error', error: message };
+      } finally {
+        commitButton.disabled = false;
+        commitButton.textContent = oldLabel;
+        if (cancelButton) cancelButton.disabled = false;
+      }
+    }
+
+    window.__gp3dHasActiveSketchSession = function() {
+      return !!(draftState.active && draftState.sessionId && draftState.plane);
+    };
+    window.__gp3dCommitSketchSession = _saveDraftSketch;
+
+    async function _cancelDraftSketch() {
+      const sessionId = draftState.sessionId;
+      // Invalidate any older response so it cannot repaint a stale pending DAG
+      // after the cancel operation has removed the server-side preview.
+      draftState.sessionSyncVersion += 1;
+      try {
+        await draftState.sessionSyncQueue.catch(() => null);
+        if (sessionId) {
+          const response = await fetch(`${basePath}/api/toolbar/execute`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: 'SKETCH_DRAFT_CANCEL', params: { session_id: sessionId } }),
+          });
+          const result = await response.json();
+          if (!response.ok || result.status === 'error') throw new Error(result.error || `HTTP ${response.status}`);
+          if (result.document) syncRenderRegistryFromDoc(result.document, result.parts_geometry);
+        }
+      } catch (err) {
+        // Keep the local sketch session alive when the server cannot remove its
+        // provisional DAG nodes. The user can retry Cancel instead of leaving
+        // an orphaned preview in the authoritative document.
+        actionPane.showStatus('Sketch Cancel', `Could not remove the server-side preview: ${err.message || err}. Sketch remains active; retry Cancel.`, 'error');
+        return false;
+      }
+      _exitDraftMode();
+      actionPane.showStatus('Sketch', 'Cancelled. All provisional Draft Objects were removed.', 'info');
+      return true;
+    }
+
+    sketchHud.querySelector('#gp3d-sketch-save').addEventListener('click', () => _saveDraftSketch());
+    sketchHud.querySelector('#gp3d-sketch-exit').addEventListener('click', () => _cancelDraftSketch());
 
     sketchCanvas.addEventListener('mousedown', (e) => {
       if (!draftState.active) return;
       const r = sketchCanvas.getBoundingClientRect();
       const uv = _screenToPlaneUV(e.clientX - r.left, e.clientY - r.top);
+      if (!uv) return;
+      e.preventDefault();
       if (e.button === 2) {
-        if (draftState.tool === 'POLYLINE' && draftState.polyPts.length >= 2) {
-          draftState.shapes.push({ kind: 'POLYLINE', pts: draftState.polyPts.slice() });
+        if ((draftState.tool === 'POLYLINE' || draftState.tool === 'POLYGON') && draftState.polyPts.length >= 2) {
+          draftState.shapes.push({ kind: draftState.tool, pts: draftState.polyPts.slice(), closed: draftState.tool === 'POLYGON' });
           draftState.polyPts = [];
+          _sketchGeometryChanged();
         }
         draftState.dragStart = null;
         _renderOverlay();
         return;
       }
-      if (draftState.tool === 'POLYLINE') {
+      if (draftState.tool === 'POLYLINE' || draftState.tool === 'POLYGON') {
+        if (draftState.tool === 'POLYGON' && draftState.polyPts.length >= 3) {
+          const first = draftState.polyPts[0];
+          if (Math.hypot(uv[0] - first[0], uv[1] - first[1]) <= 2.0) {
+            draftState.shapes.push({ kind: 'POLYGON', pts: draftState.polyPts.slice(), closed: true });
+            draftState.polyPts = [];
+            _sketchGeometryChanged();
+            return;
+          }
+        }
         draftState.polyPts.push(uv);
       } else if (!draftState.dragStart) {
         draftState.dragStart = uv;
       } else {
-        draftState.shapes.push({ kind: draftState.tool, u0: draftState.dragStart[0], v0: draftState.dragStart[1], u1: uv[0], v1: uv[1] });
-        draftState.dragStart = null;
+        const clickDistance = Math.hypot(uv[0] - draftState.dragStart[0], uv[1] - draftState.dragStart[1]);
+        if (clickDistance > 1.0) {
+          draftState.shapes.push({ kind: draftState.tool, u0: draftState.dragStart[0], v0: draftState.dragStart[1], u1: uv[0], v1: uv[1] });
+          draftState.dragStart = null;
+          _sketchGeometryChanged();
+        }
       }
       _renderOverlay();
     });
@@ -2684,20 +3582,27 @@
       _renderOverlay();
     });
     sketchCanvas.addEventListener('mouseup', (e) => {
-      if (!draftState.active || draftState.tool === 'POLYLINE' || !draftState.dragStart) return;
+      if (!draftState.active || draftState.tool === 'POLYLINE' || draftState.tool === 'POLYGON' || !draftState.dragStart) return;
       const r = sketchCanvas.getBoundingClientRect();
       const uv = _screenToPlaneUV(e.clientX - r.left, e.clientY - r.top);
-      if (Math.hypot(uv[0] - draftState.dragStart[0], uv[1] - draftState.dragStart[1]) > 1.0) {
+      if (!uv) return;
+      const gestureLength = Math.hypot(uv[0] - draftState.dragStart[0], uv[1] - draftState.dragStart[1]);
+      if (gestureLength > 1.0) {
+        // Click-drag: finish the profile on pointer release.
         draftState.shapes.push({ kind: draftState.tool, u0: draftState.dragStart[0], v0: draftState.dragStart[1], u1: uv[0], v1: uv[1] });
         draftState.dragStart = null;
-        _renderOverlay();
+        _sketchGeometryChanged();
       }
+      // A mouse click without movement is intentionally left as the first
+      // point. The next click completes the entity in the mousedown handler.
+      // Committing a zero-length entity here produced empty circles/rectangles
+      // and meant Finish Sketch had nothing valid to register in the feature DAG.
     });
     sketchCanvas.addEventListener('dblclick', () => {
-      if (draftState.tool === 'POLYLINE' && draftState.polyPts.length >= 2) {
-        draftState.shapes.push({ kind: 'POLYLINE', pts: draftState.polyPts.slice() });
+      if ((draftState.tool === 'POLYLINE' || draftState.tool === 'POLYGON') && draftState.polyPts.length >= 2) {
+        draftState.shapes.push({ kind: draftState.tool, pts: draftState.polyPts.slice(), closed: draftState.tool === 'POLYGON' });
         draftState.polyPts = [];
-        _renderOverlay();
+        _sketchGeometryChanged();
       }
     });
     sketchCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -2755,6 +3660,19 @@
       const pv = _mulMat4(projMatrix, viewMatrix);
       const w = sketchCanvas.width, h = sketchCanvas.height;
       const matched = [];
+      const activeSelectionFilter = String(inputCtrl?.currentFilter || currentSelFilter || 'part').toLowerCase();
+      if (activeSelectionFilter !== 'part') {
+        // Keep the existing Shift+drag gesture and overlay. Only delegate the
+        // entity type to the shared Selection Manager's active filter.
+        const subEntities = inputCtrl.getMarqueeSelection(
+          { minX, minY, maxX, maxY }, isCrossing, w, h
+        );
+        if (subEntities.length) inputCtrl.setSelectedEntities(subEntities);
+        return;
+      }
+
+      // PART mode deliberately retains the original Phase 10 AABB selection
+      // behavior; sub-entity filters are handled by InputController above.
       for (const [pid, part] of renderParts.entries()) {
         if (!part || part.visible === false || !part.positions || part.positions.length < 8) continue;
         let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
@@ -2793,11 +3711,11 @@
     });
 
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && draftState.active) _exitDraftMode();
-      if (e.key === 'Enter' && draftState.active && draftState.tool === 'POLYLINE' && draftState.polyPts.length >= 2) {
-        draftState.shapes.push({ kind: 'POLYLINE', pts: draftState.polyPts.slice() });
+      if (e.key === 'Escape' && draftState.active) { e.preventDefault(); _cancelDraftSketch(); }
+      if (e.key === 'Enter' && draftState.active && (draftState.tool === 'POLYLINE' || draftState.tool === 'POLYGON') && draftState.polyPts.length >= 2) {
+        draftState.shapes.push({ kind: draftState.tool, pts: draftState.polyPts.slice(), closed: draftState.tool === 'POLYGON' });
         draftState.polyPts = [];
-        _renderOverlay();
+        _sketchGeometryChanged();
       }
     });
 
@@ -2825,6 +3743,85 @@
       if (!tool) return;
       event.preventDefault();
       toolbarUI.executeAction(tool);
+    });
+
+    // CAD feature clipboard: Ctrl+C snapshots selected document part IDs;
+    // Ctrl+V asks the authoritative document to create independent copies.
+    // The clipboard is intentionally session-local and does not interfere
+    // with native text-field/browser clipboard behavior.
+    window.addEventListener('keydown', async (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.repeat) return;
+      const target = event.target;
+      if (target && (
+        ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)
+        || target.isContentEditable
+      )) return;
+      const key = String(event.key || '').toLowerCase();
+
+      if (key === 'c') {
+        const draftParents = (assemblyTree?.getSelectedDraftObjects?.() || [])
+          .map((node) => String(node.parentPartId || '')).filter(Boolean);
+        const selected = draftParents.length ? draftParents : (selectedPartIds.size
+          ? Array.from(selectedPartIds)
+          : (activePartId ? [activePartId] : []));
+        const sourceIds = Array.from(new Set(selected))
+          .filter((partId) => !!currentDocument?.parts?.[partId]);
+        if (!sourceIds.length) return;
+        cadFeatureClipboard.partIds = sourceIds;
+        cadFeatureClipboard.documentUuid = currentDocument?.uuid || null;
+        cadFeatureClipboard.pasteCount = 0;
+        event.preventDefault();
+        actionPane.showStatus('CAD Clipboard', `Copied ${sourceIds.length} selected feature${sourceIds.length === 1 ? '' : 's'}. Press Ctrl+V to create independent DAG copies.`, 'success');
+        return;
+      }
+
+      if (key === 'v') {
+        if (cadFeatureClipboard.documentUuid
+            && cadFeatureClipboard.documentUuid !== (currentDocument?.uuid || null)) {
+          cadFeatureClipboard.partIds = [];
+          cadFeatureClipboard.documentUuid = null;
+          cadFeatureClipboard.pasteCount = 0;
+          actionPane.showStatus('CAD Clipboard', 'The copied feature belongs to another document. Copy a feature in this document first.', 'warning');
+          return;
+        }
+        const sourceIds = cadFeatureClipboard.partIds.filter((partId) => !!currentDocument?.parts?.[partId]);
+        if (!sourceIds.length) return;
+        const duplicateTool = (toolbarUI.manifest?.tools || []).find((item) => item.command === 'EDIT_DUPLICATE');
+        if (!duplicateTool) {
+          actionPane.showStatus('CAD Clipboard', 'Duplicate command is unavailable; no geometry was changed.', 'error');
+          return;
+        }
+        event.preventDefault();
+        try {
+          const result = await toolbarUI.executeAction(duplicateTool, {
+            part_ids: sourceIds,
+            offset_x_mm: 50 * (cadFeatureClipboard.pasteCount + 1),
+            offset_y_mm: 0,
+            offset_z_mm: 0,
+            instances: 1,
+          });
+          if (!result || result.status === 'error' || result.error) {
+            actionPane.showStatus('CAD Clipboard', result?.error || 'Paste failed; the source feature was not changed.', 'error');
+            return;
+          }
+          const pastedIds = Array.isArray(result.part_ids) && result.part_ids.length
+            ? result.part_ids : (result.part_id ? [result.part_id] : []);
+          if (pastedIds.length) {
+            cadFeatureClipboard.pasteCount += 1;
+            activePartId = result.part_id || pastedIds[pastedIds.length - 1];
+            selectedPartIds = new Set(pastedIds);
+            assemblyTree.setSelected(pastedIds);
+            const part = getActivePart();
+            if (part) {
+              propertiesUI.setPart(part);
+              updateHUDMetrology(part);
+            }
+          }
+          actionPane.showStatus('CAD Clipboard', `Pasted ${pastedIds.length} independent feature copy/copies into the DAG.`, 'success');
+        } catch (err) {
+          actionPane.showStatus('CAD Clipboard', `Paste failed: ${err.message || err}`, 'error');
+        }
+      }
     });
 
     // Preferences Modal Events
@@ -2908,11 +3905,13 @@
         if (!resp.ok) {
           srOut.style.color = '#fca5a5';
           srOut.textContent = `${payload.error || 'Script failed'}\n${payload.stderr || ''}\n${payload.stdout || ''}`.trim();
+          actionPane.showResult({ title: 'CadQuery Script Runner', message: payload.error || 'Python execution failed.', codeText: code, stdout: payload.stdout || '', stderr: payload.stderr || payload.error || '', status: 'error' });
           return;
         }
         window.dispatchEvent(new CustomEvent('gp3d:document-imported', { detail: payload }));
         srOut.style.color = '#a7f3d0';
         srOut.textContent = `Loaded ${payload.output_file || 'part'} into viewport (${payload.vertex_count || 0} verts).\n${payload.stdout || ''}`.trim();
+        actionPane.showResult({ title: 'CadQuery Script Runner', message: `Loaded ${payload.output_file || 'part'} into the viewport (${payload.vertex_count || 0} vertices).`, codeText: code, stdout: payload.stdout || '', stderr: payload.stderr || '' });
       } catch (err) {
         srOut.style.color = '#fca5a5';
         srOut.textContent = `Request failed: ${err.message}`;
@@ -3236,6 +4235,67 @@
       // 2D Overlay Pass
       snapOverlay.render();
 
+      // Cross-Section Wireframe Overlay Pass
+      {
+        const xcv = document.getElementById('gp3d-xsec-overlay');
+        const state = window.__gp3dXSecOverlay;
+        if (xcv) {
+          const dpr = window.devicePixelRatio || 1;
+          const rw = Math.max(1, Math.round(window.innerWidth * dpr));
+          const rh = Math.max(1, Math.round(window.innerHeight * dpr));
+          if (xcv.width !== rw || xcv.height !== rh) {
+            xcv.width = rw;
+            xcv.height = rh;
+          }
+          const ctx2 = xcv.getContext('2d');
+          ctx2.clearRect(0, 0, rw, rh);
+          if (state && Array.isArray(state.lines) && state.lines.length && viewMatrix && projMatrix) {
+            const mulP = (x, y, z) => {
+              const vx = viewMatrix[0]*x + viewMatrix[4]*y + viewMatrix[8]*z + viewMatrix[12];
+              const vy = viewMatrix[1]*x + viewMatrix[5]*y + viewMatrix[9]*z + viewMatrix[13];
+              const vz = viewMatrix[2]*x + viewMatrix[6]*y + viewMatrix[10]*z + viewMatrix[14];
+              const vw = viewMatrix[3]*x + viewMatrix[7]*y + viewMatrix[11]*z + viewMatrix[15];
+              const cx = projMatrix[0]*vx + projMatrix[4]*vy + projMatrix[8]*vz + projMatrix[12]*vw;
+              const cy = projMatrix[1]*vx + projMatrix[5]*vy + projMatrix[9]*vz + projMatrix[13]*vw;
+              const cw = projMatrix[3]*vx + projMatrix[7]*vy + projMatrix[11]*vz + projMatrix[15]*vw;
+              if (cw <= 1e-4) return null;
+              return [(cx / cw * 0.5 + 0.5) * rw, (0.5 - cy / cw * 0.5) * rh];
+            };
+            ctx2.save();
+            ctx2.lineCap = 'round';
+            ctx2.lineJoin = 'round';
+            const color = state.selectedKind === 'curve' ? '#38bdf8' : (state.selectedKind === 'slice' ? '#fbbf24' : '#22d3ee');
+            const lw = (state.selectedKind === 'curve' ? 3.5 : (state.selectedKind === 'slice' ? 2.6 : 2.0)) * dpr;
+            ctx2.strokeStyle = color;
+            ctx2.lineWidth = lw;
+            ctx2.shadowColor = color;
+            ctx2.shadowBlur = 6 * dpr;
+            for (const line of state.lines) {
+              const pts = line.points;
+              if (!pts || pts.length < 2) continue;
+              let started = false;
+              ctx2.beginPath();
+              let first2 = null;
+              let last2 = null;
+              for (const p of pts) {
+                const s = mulP(p[0], p[1], p[2]);
+                if (!s) { started = false; continue; }
+                if (!started) { ctx2.moveTo(s[0], s[1]); started = true; first2 = s; }
+                else ctx2.lineTo(s[0], s[1]);
+                last2 = s;
+              }
+              ctx2.stroke();
+              if (state.selectedKind === 'curve' && first2 && last2) {
+                ctx2.fillStyle = '#ffffff';
+                ctx2.beginPath(); ctx2.arc(first2[0], first2[1], 3.5*dpr, 0, Math.PI*2); ctx2.fill();
+                ctx2.beginPath(); ctx2.arc(last2[0], last2[1], 3.5*dpr, 0, Math.PI*2); ctx2.fill();
+              }
+            }
+            ctx2.restore();
+          }
+        }
+      }
+
       // Viridian Arcball Gizmo Pass
       if (trackballGizmo) {
         trackballGizmo.render(viewMatrix);
@@ -3261,22 +4321,23 @@
       <button type="button" id="gp3d-sketch-cancel" style="padding:5px 10px;border-radius:5px;border:1px solid #64748b;background:#1e293b;color:#cbd5e1;font-size:11px;cursor:pointer;">Cancel (Esc)</button>
     </div>
   </div>
+  <canvas id="gp3d-xsec-overlay" style="position:fixed;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;"></canvas>
   <canvas id="gp3d-sketch-overlay" style="display:none;position:fixed;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;cursor:crosshair;"></canvas>
   <div id="gp3d-assembly-bar" role="toolbar" aria-label="Assembly and Joint Overlay">
     <span class="gp3d-assy-label">Assembly Joints</span>
-    <button type="button" data-role="overlay-toggle" aria-pressed="false" title="Toggle Assembly Overlay Mode (keeps Move/Translate/Rotate, Selection & View active; greys out other tools)">Assembly Mode</button>
-    <button type="button" data-joint="rigid" aria-pressed="false" title="Rigid / Fastened (0 DoF)">Rigid</button>
-    <button type="button" data-joint="revolute" aria-pressed="false" title="Revolute / Hinge (1 Rot DoF)">Revolute</button>
-    <button type="button" data-joint="slider" aria-pressed="false" title="Slider / Prismatic (1 Trans DoF)">Slider</button>
-    <button type="button" data-joint="cylindrical" aria-pressed="false" title="Cylindrical (1 Trans + 1 Rot)">Cylindrical</button>
-    <button type="button" data-joint="planar" aria-pressed="false" title="Planar (2 Trans + 1 Rot)">Planar</button>
-    <button type="button" data-joint="ball" aria-pressed="false" title="Ball / Spherical (3 Rot DoF)">Ball</button>
-    <button type="button" data-joint="pin_slot" aria-pressed="false" title="Pin-Slot (1 Trans + 1 Rot)">Pin-Slot</button>
-    <div data-role="joint-controls" style="display:none;align-items:center;gap:5px;border-left:1px solid rgba(148,163,184,0.35);padding-left:6px;">
-      <button type="button" data-role="joint-flip" aria-pressed="false" title="Flip joint alignment">Flip</button>
+    <button type="button" class="tool-btn gp3d-assy-button" data-role="overlay-toggle" aria-pressed="false" title="Toggle Assembly Overlay Mode (keeps Move/Translate/Rotate, Selection & View active; greys out other tools)"><i data-lucide="layers" class="tool-icon"></i><span class="tool-text">Assembly Mode</span></button>
+    <button type="button" class="tool-btn gp3d-assy-button" data-joint="rigid" aria-pressed="false" title="Rigid / Fastened (0 DoF)"><i data-lucide="lock" class="tool-icon"></i><span class="tool-text">Rigid</span></button>
+    <button type="button" class="tool-btn gp3d-assy-button" data-joint="revolute" aria-pressed="false" title="Revolute / Hinge (1 Rot DoF)"><i data-lucide="rotate-cw" class="tool-icon"></i><span class="tool-text">Revolute</span></button>
+    <button type="button" class="tool-btn gp3d-assy-button" data-joint="slider" aria-pressed="false" title="Slider / Prismatic (1 Trans DoF)"><i data-lucide="move-horizontal" class="tool-icon"></i><span class="tool-text">Slider</span></button>
+    <button type="button" class="tool-btn gp3d-assy-button" data-joint="cylindrical" aria-pressed="false" title="Cylindrical (1 Trans + 1 Rot)"><i data-lucide="cylinder" class="tool-icon"></i><span class="tool-text">Cylindrical</span></button>
+    <button type="button" class="tool-btn gp3d-assy-button" data-joint="planar" aria-pressed="false" title="Planar (2 Trans + 1 Rot)"><i data-lucide="layers" class="tool-icon"></i><span class="tool-text">Planar</span></button>
+    <button type="button" class="tool-btn gp3d-assy-button" data-joint="ball" aria-pressed="false" title="Ball / Spherical (3 Rot DoF)"><i data-lucide="circle" class="tool-icon"></i><span class="tool-text">Ball</span></button>
+    <button type="button" class="tool-btn gp3d-assy-button" data-joint="pin_slot" aria-pressed="false" title="Pin-Slot (1 Trans + 1 Rot)"><i data-lucide="git-branch" class="tool-icon"></i><span class="tool-text">Pin-Slot</span></button>
+    <div data-role="joint-controls" style="display:none;align-items:center;gap:5px;border-left:1px solid var(--border-panel);padding-left:6px;">
+      <button type="button" class="tool-btn gp3d-assy-button" data-role="joint-flip" aria-pressed="false" title="Flip joint alignment"><i data-lucide="flip-horizontal" class="tool-icon"></i><span class="tool-text">Flip</span></button>
       <input type="number" data-role="joint-offset" class="j-offset" step="1" value="0" title="Offset along joint normal (mm)" placeholder="mm" />
-      <button type="button" data-role="joint-commit" disabled style="background:#0369a1;border-color:#38bdf8;color:#fff;">Commit</button>
-      <button type="button" data-role="joint-cancel">Clear</button>
+      <button type="button" class="tool-btn gp3d-assy-button" data-role="joint-commit" disabled title="Commit joint"><i data-lucide="check" class="tool-icon"></i><span class="tool-text">Commit</span></button>
+      <button type="button" class="tool-btn gp3d-assy-button" data-role="joint-cancel" title="Clear joint selection"><i data-lucide="x" class="tool-icon"></i><span class="tool-text">Clear</span></button>
       <span class="j-status" data-role="joint-status"></span>
     </div>
   </div>
@@ -3417,6 +4478,7 @@
 
   <script>
     (function _dockAssemblyBar() {
+      let mo = null;
       function attach() {
         const ribbon = document.getElementById('top-ribbon');
         const assyBar = document.getElementById('gp3d-assembly-bar');
@@ -3428,14 +4490,17 @@
         if (assyGroup) {
           canonicalBtn.style.display = 'none';
           if (assyBar.parentElement !== assyGroup) {
+            if (mo) mo.disconnect();
             assyGroup.appendChild(assyBar);
+            if (window.lucide?.createIcons) window.lucide.createIcons();
+            const h = ribbon.offsetHeight || 140;
+            document.documentElement.style.setProperty('--ribbon-height', `${h}px`);
+            if (mo) mo.observe(ribbon, { childList: true, subtree: true });
           }
-          const h = ribbon.offsetHeight || 140;
-          document.documentElement.style.setProperty('--ribbon-height', `${h}px`);
         }
       }
+      mo = new MutationObserver(() => attach());
       attach();
-      const mo = new MutationObserver(() => attach());
       const ribbon = document.getElementById('top-ribbon');
       if (ribbon) mo.observe(ribbon, { childList: true, subtree: true });
       window.addEventListener('DOMContentLoaded', attach);

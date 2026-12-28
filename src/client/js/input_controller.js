@@ -222,6 +222,206 @@ export class InputController {
     if (this.onFilterChange) this.onFilterChange(this.currentFilter);
   }
 
+  setSelectedEntities(entities) {
+    this.selectedEntities = Array.isArray(entities) ? entities.filter(Boolean) : [];
+    if (!this.onSelectionChange) return;
+    const hit = this.selectedEntities.length
+      ? this.selectedEntities[this.selectedEntities.length - 1]
+      : null;
+    const statePayload = hit ? {
+      part_id: hit.entityId || null,
+      sub_entity: {
+        type: String(hit.type || 'part').toUpperCase(),
+        index: Number.isInteger(hit.subIndex) && hit.subIndex >= 0 ? hit.subIndex : 0,
+        coordinates: Array.isArray(hit.point) ? hit.point : [0, 0, 0],
+      },
+      multi_select: this.selectedEntities.length > 1,
+    } : { part_id: null, sub_entity: null, multi_select: false };
+    this.onSelectionChange(this.selectedEntities, hit, statePayload);
+  }
+
+  _projectPointForMarquee(point, width, height, pv = null) {
+    if (!Array.isArray(point) || point.length < 3) return null;
+    const clip = [Number(point[0]), Number(point[1]), Number(point[2]), 1];
+    const activePV = pv || new Float32Array(16);
+    if (!pv) Matrix4.multiply(activePV, this.projMatrix, this.viewMatrix);
+    Matrix4.transformVec4(clip, clip, activePV);
+    const w = clip[3];
+    if (!Number.isFinite(w) || w <= 1e-7) return null;
+    if (clip[2] < -w || clip[2] > w) return null;
+    const ndcX = clip[0] / w;
+    const ndcY = clip[1] / w;
+    return [((ndcX * 0.5) + 0.5) * width, (0.5 - (ndcY * 0.5)) * height];
+  }
+
+  getMarqueeSelection(rect, isCrossing, width, height) {
+    const mode = String(this.currentFilter || 'part').toLowerCase();
+    if (!['face', 'edge', 'vertex'].includes(mode)) return [];
+    const minX = Math.min(Number(rect.minX), Number(rect.maxX));
+    const maxX = Math.max(Number(rect.minX), Number(rect.maxX));
+    const minY = Math.min(Number(rect.minY), Number(rect.maxY));
+    const maxY = Math.max(Number(rect.minY), Number(rect.maxY));
+    const pv = new Float32Array(16);
+    Matrix4.multiply(pv, this.projMatrix, this.viewMatrix);
+    const pointInside = (p) => !!p && p[0] >= minX && p[0] <= maxX && p[1] >= minY && p[1] <= maxY;
+    const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const segmentsIntersect = (a, b, c, d) => {
+      if (!a || !b || !c || !d) return false;
+      const epsilon = 1e-7;
+      const onSegment = (p, q, r) =>
+        q[0] >= Math.min(p[0], r[0]) - epsilon
+        && q[0] <= Math.max(p[0], r[0]) + epsilon
+        && q[1] >= Math.min(p[1], r[1]) - epsilon
+        && q[1] <= Math.max(p[1], r[1]) + epsilon;
+      const o1 = orient(a, b, c), o2 = orient(a, b, d);
+      const o3 = orient(c, d, a), o4 = orient(c, d, b);
+      if (((o1 > epsilon && o2 < -epsilon) || (o1 < -epsilon && o2 > epsilon))
+          && ((o3 > epsilon && o4 < -epsilon) || (o3 < -epsilon && o4 > epsilon))) return true;
+      if (Math.abs(o1) <= epsilon && onSegment(a, c, b)) return true;
+      if (Math.abs(o2) <= epsilon && onSegment(a, d, b)) return true;
+      if (Math.abs(o3) <= epsilon && onSegment(c, a, d)) return true;
+      if (Math.abs(o4) <= epsilon && onSegment(c, b, d)) return true;
+      return false;
+    };
+    const segmentTouchesRect = (a, b) => {
+      if (!a || !b) return false;
+      if (pointInside(a) || pointInside(b)) return true;
+      const r0 = [minX, minY], r1 = [maxX, minY], r2 = [maxX, maxY], r3 = [minX, maxY];
+      return segmentsIntersect(a, b, r0, r1)
+        || segmentsIntersect(a, b, r1, r2)
+        || segmentsIntersect(a, b, r2, r3)
+        || segmentsIntersect(a, b, r3, r0);
+    };
+    const pointInTriangle = (p, a, b, c) => {
+      const d1 = orient(p, a, b), d2 = orient(p, b, c), d3 = orient(p, c, a);
+      const hasNeg = d1 < -1e-7 || d2 < -1e-7 || d3 < -1e-7;
+      const hasPos = d1 > 1e-7 || d2 > 1e-7 || d3 > 1e-7;
+      return !(hasNeg && hasPos);
+    };
+    const triangleTouchesRect = (tri) => {
+      if (!tri || tri.length !== 3 || tri.some((p) => !p)) return false;
+      if (tri.some(pointInside)) return true;
+      if (segmentTouchesRect(tri[0], tri[1])
+          || segmentTouchesRect(tri[1], tri[2])
+          || segmentTouchesRect(tri[2], tri[0])) return true;
+      const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]];
+      return corners.some((corner) => pointInTriangle(corner, tri[0], tri[1], tri[2]));
+    };
+
+    const selected = [];
+    const stride = 8;
+    for (const [partId, part] of this.renderPartsMap.entries()) {
+      if (!part || part.visible === false || !part.positions || part.positions.length < stride) continue;
+      const positions = part.positions;
+      const indices = part.indices;
+      const vertexCount = Math.floor(positions.length / stride);
+      const pointAt = (index) => [positions[index * stride], positions[index * stride + 1], positions[index * stride + 2]];
+
+      if (mode === 'vertex') {
+        for (let i = 0; i < vertexCount; i++) {
+          const point = pointAt(i);
+          const screen = this._projectPointForMarquee(point, width, height, pv);
+          if (!pointInside(screen)) continue;
+          selected.push({
+            type: 'vertex', primitiveType: 'vertex', entityId: partId,
+            subEntityId: `vtx_${i}`, subIndex: i, point,
+            distance: 0, positions, indices,
+          });
+        }
+        continue;
+      }
+
+      const topology = this._getFaceTopology(partId, positions, indices);
+      if (mode === 'edge') {
+        // Match _raycastBuffer's boundary-edge construction and ordering so
+        // an edge selected by a box has the same subIndex as a click-picked edge.
+        const candidates = [];
+        const unique = new Set();
+        (topology.groups || []).forEach((group) => {
+          (group.boundary_edges || []).forEach(([p0, p1]) => {
+            const a = p0.map((v) => Math.round(v * 1000)).join(',');
+            const b = p1.map((v) => Math.round(v * 1000)).join(',');
+            const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+            if (!unique.has(key)) { unique.add(key); candidates.push([p0, p1]); }
+          });
+        });
+        // Match click picking's fallback for meshes that do not expose
+        // coplanar face boundary groups: use unique triangle edges.
+        if (!candidates.length) {
+          const triCount = indices ? Math.floor(indices.length / 3) : Math.floor(vertexCount / 3);
+          for (let triIndex = 0; triIndex < triCount; triIndex++) {
+            const ids = [0, 1, 2].map((corner) => indices
+              ? indices[triIndex * 3 + corner] : triIndex * 3 + corner);
+            for (let edge = 0; edge < 3; edge++) {
+              const p0 = pointAt(ids[edge]);
+              const p1 = pointAt(ids[(edge + 1) % 3]);
+              const a = p0.map((v) => Math.round(v * 1000)).join(',');
+              const b = p1.map((v) => Math.round(v * 1000)).join(',');
+              const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+              if (!unique.has(key)) { unique.add(key); candidates.push([p0, p1]); }
+            }
+          }
+        }
+        candidates.forEach(([p0, p1], edgeIndex) => {
+          const s0 = this._projectPointForMarquee(p0, width, height, pv);
+          const s1 = this._projectPointForMarquee(p1, width, height, pv);
+          const selectedByBox = isCrossing
+            ? segmentTouchesRect(s0, s1)
+            : pointInside(s0) && pointInside(s1);
+          if (!selectedByBox) return;
+          selected.push({
+            type: 'edge', primitiveType: 'edge', entityId: partId,
+            subEntityId: `edge_${edgeIndex}`, subIndex: edgeIndex,
+            point: p0.map((value, axis) => (value + p1[axis]) * 0.5),
+            edgeVertices: [p0, p1], distance: 0, positions, indices,
+          });
+        });
+        continue;
+      }
+
+      // Face mode uses the same coplanar triangle groups as click picking.
+      // Window mode requires every unique face vertex to be enclosed; crossing
+      // mode tests the actual projected triangles against the marquee rectangle.
+      const triCount = indices ? Math.floor(indices.length / 3) : Math.floor(vertexCount / 3);
+      for (const face of topology.groups || []) {
+        const vertexIds = new Set();
+        for (const triIndex of face.triangle_indices || []) {
+          if (triIndex < 0 || triIndex >= triCount) continue;
+          for (let corner = 0; corner < 3; corner++) {
+            vertexIds.add(indices ? indices[triIndex * 3 + corner] : triIndex * 3 + corner);
+          }
+        }
+        const projectedVertices = Array.from(vertexIds, (vertexId) =>
+          this._projectPointForMarquee(pointAt(vertexId), width, height, pv));
+        const fullyInside = projectedVertices.length > 0
+          && projectedVertices.every((screen) => pointInside(screen));
+        let crosses = false;
+        if (isCrossing) {
+          for (const triIndex of face.triangle_indices || []) {
+            const ids = [0, 1, 2].map((corner) => indices
+              ? indices[triIndex * 3 + corner] : triIndex * 3 + corner);
+            const tri = ids.map((id) => this._projectPointForMarquee(pointAt(id), width, height, pv));
+            if (triangleTouchesRect(tri)) { crosses = true; break; }
+          }
+        }
+        if (!(isCrossing ? crosses : fullyInside)) continue;
+        const firstTri = (face.triangle_indices || [0])[0];
+        const firstIds = [0, 1, 2].map((corner) => indices
+          ? indices[firstTri * 3 + corner] : firstTri * 3 + corner);
+        const triPoints = firstIds.map(pointAt);
+        const point = [0, 1, 2].map((axis) => triPoints.reduce((sum, p) => sum + p[axis], 0) / 3);
+        selected.push({
+          type: 'face', primitiveType: 'face', entityId: partId,
+          subEntityId: `face_${face.face_id}`, subIndex: firstTri,
+          faceId: face.face_id, faceTriangles: face.triangle_indices,
+          boundaryEdges: face.boundary_edges, point,
+          normal: face.normal || [0, 0, 1], distance: 0, positions, indices, partId,
+        });
+      }
+    }
+    return selected;
+  }
+
   setMatrices(viewMatrix, projMatrix) {
     this.viewMatrix.set(viewMatrix);
     this.projMatrix.set(projMatrix);
@@ -608,7 +808,10 @@ export class InputController {
     Matrix4.multiply(pv, this.projMatrix, this.viewMatrix);
     if (!Matrix4.invert(invPV, pv)) return null;
 
-    const nearPt4 = [xNdc, yNdc, 0.0, 1.0];
+    // Matrix4.perspective() uses the OpenGL clip-depth convention [-1, +1].
+    // Starting the ray at z=0 clipped away the near half of the frustum and
+    // caused picks on much of the visible model to miss.
+    const nearPt4 = [xNdc, yNdc, -1.0, 1.0];
     const farPt4 = [xNdc, yNdc, 1.0, 1.0];
     Matrix4.transformVec4(nearPt4, nearPt4, invPV);
     Matrix4.transformVec4(farPt4, farPt4, invPV);

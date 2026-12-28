@@ -1,5 +1,7 @@
+import { getLinearUnit, millimetersPerUnit, millimetersToDisplay, displayToMillimeters, isMillimeterField, labelForDisplayUnit } from './unit_preferences.js';
+
 /**
- * GeoParametric3D Dynamic Contextual Action Pane UI Controller (v1.14).
+ * GeoParametric3D Dynamic Contextual Action Pane UI Controller (v1.15).
  * Provides a single unified workflow surface for ALL toolbar button behaviors:
  *   - Typed parameter forms for 'action_pane' tools (category badge, behavior pill, hotkey, tooltip)
  *   - Structured metric/result cards for inspections, CNC G-code, and mesh operations
@@ -8,16 +10,35 @@
 
 export class ActionPaneUI {
   constructor(containerId = 'action-pane-container') {
-    this.container = typeof containerId === 'string' ? document.getElementById(containerId) : containerId;
+    this.paneView = (containerId && typeof containerId === 'object' && containerId.element) ? containerId : null;
+    this.container = this.paneView
+      ? this.paneView.element
+      : (typeof containerId === 'string' ? document.getElementById(containerId) : containerId);
     this.activeTool = null;
     this.activeParams = {};
     this.onParamChange = () => {};
     this.onExecute = () => {};
     this.onCancel = () => {};
     this.onRequestOpen = () => {};
+    this._fieldUnitScales = Object.create(null);
+    this._unitPreferenceHandler = () => {
+      if (!this.activeTool || !this.container?.querySelector('.action-form')) return;
+      const tool = this.activeTool;
+      const params = { ...this.activeParams };
+      this.mountToolForm(tool, params);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('gp3d:units-changed', this._unitPreferenceHandler);
+    }
+  }
+
+  _activatePane(meta = {}) {
+    if (this.paneView?.activate) this.paneView.activate({ title: 'CAD / MODELING', ...meta });
   }
 
   onSelectionChanged(selectedEntities) {
+    const activeOwner = window.gp3dContextualPaneHost?.activeOwner;
+    if (activeOwner && activeOwner !== this.paneView?.owner) return;
     if (selectedEntities && selectedEntities.length > 0) {
       const first = selectedEntities[0];
       const name = first.subEntityId || first.entityId || 'Selected Entity';
@@ -25,9 +46,11 @@ export class ActionPaneUI {
       const typeStr = String(rawType).toUpperCase();
 
       if (!this.activeTool && this.container) {
+        this._activatePane({ subtitle: 'Selection context', stateLabel: 'Selection' });
         this.container.innerHTML = `<div class="pane-placeholder">Selected [${typeStr}]: <strong>${name}</strong> (${selectedEntities.length} item(s))</div>`;
       }
     } else if (!this.activeTool && this.container) {
+      this._activatePane({ subtitle: 'Ready', stateLabel: 'Idle', level: 'idle' });
       this.container.innerHTML = '<div class="pane-placeholder">No Active Tool Operation</div>';
     }
   }
@@ -90,7 +113,74 @@ export class ActionPaneUI {
     return header;
   }
 
+  _buildFeatureGuide(tool) {
+    const command = String(tool?.command || tool?.id || '');
+    const guides = {
+      FEATURE_FILLET: {
+        mode: 'EDGE SELECTION',
+        copy: 'Round one or more physical solid edges with a constant radius. Cylindrical surface seams are not physical edges; select the circular pocket rim instead.',
+        svg: '<path d="M20 49 55 29 90 49 55 69Z"/><path d="M20 49v36l35 20 35-20V49"/><path d="M55 29v40"/><path d="M20 75q0 10 10 16" stroke="#38bdf8" stroke-width="4"/>',
+      },
+      FEATURE_CHAMFER: {
+        mode: 'EDGE SELECTION',
+        copy: 'Cut a straight bevel along selected physical solid edges. Cylindrical surface seams are not physical edges; select the circular pocket rim instead.',
+        svg: '<path d="M20 49 55 29 90 49 55 69Z"/><path d="M20 49v36l35 20 35-20V49"/><path d="M55 29v40"/><path d="M20 49 29 44 29 76 20 81Z" stroke="#f59e0b" stroke-width="3"/>',
+      },
+      FEATURE_HOLE: {
+        mode: 'FACE SELECTION',
+        copy: 'Place a cylindrical cut at the clicked point, normal to the selected face.',
+        svg: '<path d="M12 43 55 20 98 43 55 66Z"/><path d="M12 43v35l43 23 43-23V43"/><ellipse cx="55" cy="43" rx="12" ry="7" stroke="#38bdf8" stroke-width="3"/><path d="M55 12v23m-5-6 5 6 5-6" stroke="#38bdf8" stroke-width="2.5"/>',
+      },
+      FEATURE_POCKET: {
+        mode: 'SKETCH PROFILE / BODY',
+        copy: 'Cut one or more closed Draft Object profiles from a selected solid. The viewport displays a translucent cutter ghost; Apply creates the exact B-Rep pocket.',
+        svg: '<path d="M15 42 55 20 95 42 55 64Z"/><path d="M15 42v34l40 22 40-22V42"/><path d="M39 42 55 33 71 42 55 51Z" stroke="#38bdf8" stroke-width="2.5"/><path d="M39 42v22l16 9 16-9V42" stroke="#38bdf8" stroke-width="2.5"/><path d="M55 51v22" stroke="#f59e0b" stroke-dasharray="3 3"/>',
+      },
+      FEATURE_LOFT: {
+        mode: 'SKETCH OR EDGE SECTIONS',
+        copy: 'Build a loft through ordered sections. Multi-select two or more committed Sketch Parts in the DAG, or select two/three compatible viewport edges on one body to create an edge-driven surface. A closed edge ring can be used as a section.',
+        svg: '<path d="M18 82 34 70 50 82 34 94Z M18 82v-22l16-12 16 12v22 M61 56 77 44 93 56 77 68Z M61 56v-22l16-12 16 12v22"/><path d="M34 48 77 22 M50 60 93 34 M34 94 77 68" stroke="#38bdf8" stroke-dasharray="3 3"/>',
+      },
+      FEATURE_RULED_SURFACE: {
+        mode: 'EDGE SELECTION',
+        copy: 'Create a ruled surface between two or more selected edges. A single closed circular edge or a connected closed ring creates a filled face. Select a ring, or two/three compatible section edges on the same body, then Commit Operation.',
+        svg: '<path d="M18 76 46 28 84 76Z"/><path d="M18 76 58 88 84 76 M46 28 58 88" stroke="#38bdf8" stroke-width="2.5"/><path d="M18 76 46 28 84 76" stroke-dasharray="4 3"/>',
+      },
+      FEATURE_SWEEP: {
+        mode: 'PROFILE + GUIDE PATH',
+        copy: 'Sweep one closed sketch profile along an open line or polyline guide. The profile must sit at the start of the guide.',
+        svg: '<circle cx="22" cy="72" r="13"/><path d="M35 72 C48 72 48 35 65 35 S83 72 98 72" stroke="#38bdf8" stroke-width="3"/><path d="M88 64 98 72 88 80" stroke="#38bdf8" stroke-width="2.5"/>',
+      },
+      FEATURE_DRAFT: {
+        mode: 'PLANAR FACE SELECTION',
+        copy: 'Apply an OpenCASCADE mold-release taper to a selected planar face relative to a neutral plane and pull direction.',
+        svg: '<path d="M20 51 55 31 90 51 55 71Z M20 51v35l35 20 35-20V51"/><path d="M20 51 30 46 30 82 20 86Z" stroke="#38bdf8" stroke-width="2.5"/><path d="M55 16v24m-5-6 5 6 5-6" stroke="#f59e0b" stroke-width="2.5"/>',
+      },
+      FEATURE_SHELL: {
+        mode: 'FACE SELECTION',
+        copy: 'Remove the selected opening face and offset the remaining walls inward.',
+        svg: '<path d="M18 43 55 22 92 43 55 64Z"/><path d="M18 43v39l37 20 37-20V43"/><path d="M31 49 55 36 79 49 55 62Z" stroke="#38bdf8" stroke-width="2.5"/><path d="M31 49v27l24 13 24-13V49" stroke="#38bdf8" stroke-width="2.5"/><path d="M31 49 55 62 79 49" stroke-dasharray="3 3"/>',
+      },
+    };
+    const guide = guides[command];
+    if (!guide) return null;
+    const panel = document.createElement('div');
+    panel.className = 'gp3d-feature-guide';
+    panel.style.cssText = 'display:grid;grid-template-columns:88px minmax(0,1fr);align-items:center;gap:9px;padding:8px;margin:8px 0;border:1px solid var(--border-panel);border-radius:6px;background:rgba(56,189,248,.045);';
+    panel.innerHTML = `
+      <svg viewBox="0 0 110 110" role="img" aria-label="${guide.mode.toLowerCase()} operation illustration" style="width:88px;height:76px;overflow:visible;fill:none;stroke:var(--text-muted);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;">
+        ${guide.svg}
+      </svg>
+      <div style="min-width:0;display:flex;flex-direction:column;gap:4px;">
+        <strong style="font-size:9px;letter-spacing:.08em;color:var(--accent-color);">${guide.mode}</strong>
+        <span style="font-size:10px;line-height:1.4;color:var(--text-main);">${guide.copy}</span>
+        <span style="font-size:9px;color:var(--text-muted);">Select in the 3D viewport, then commit.</span>
+      </div>`;
+    return panel;
+  }
+
   mountToolForm(tool, initialParams = {}) {
+    this._activatePane({ subtitle: tool.label || tool.name || tool.command || 'Active command', stateLabel: 'Selection', level: 'active' });
     this.activeTool = tool;
     this.activeParams = { ...initialParams };
     this.onRequestOpen(tool);
@@ -100,10 +190,14 @@ export class ActionPaneUI {
     const form = document.createElement('div');
     form.className = 'action-form';
     form.appendChild(this._buildHeader(tool));
+    const featureGuide = this._buildFeatureGuide(tool);
+    if (featureGuide) form.appendChild(featureGuide);
 
     const schema = (tool.schema && tool.schema.length > 0)
       ? tool.schema
       : this.getSchemaForTool(tool.command || tool.id);
+    const displayUnit = getLinearUnit();
+    this._fieldUnitScales = Object.create(null);
 
     if (schema.length === 0) {
       const note = document.createElement('div');
@@ -118,12 +212,20 @@ export class ActionPaneUI {
         row.className = 'form-row';
 
         const label = document.createElement('label');
-        label.textContent = field.label;
+        const isLength = isMillimeterField(field);
+        const unitScale = isLength ? millimetersPerUnit(displayUnit) : 1.0;
+        this._fieldUnitScales[field.key] = unitScale;
+        label.textContent = isLength ? labelForDisplayUnit(field.label, displayUnit) : field.label;
         label.htmlFor = `input-${field.key}`;
 
         let input;
         const currentVal = this.activeParams[field.key] ?? field.default;
         this.activeParams[field.key] = currentVal;
+        const displayVal = isLength && Number.isFinite(Number(currentVal))
+          ? millimetersToDisplay(currentVal, displayUnit) : currentVal;
+        const displayStep = isLength && field.step !== undefined ? Number(field.step) / unitScale : field.step;
+        const displayMin = isLength && field.min !== undefined ? Number(field.min) / unitScale : field.min;
+        const displayMax = isLength && field.max !== undefined ? Number(field.max) / unitScale : field.max;
 
         if (field.type === 'select' && Array.isArray(field.options)) {
           input = document.createElement('select');
@@ -132,9 +234,11 @@ export class ActionPaneUI {
 
           field.options.forEach((opt) => {
             const optEl = document.createElement('option');
-            optEl.value = opt;
-            optEl.textContent = opt;
-            if (opt === currentVal) optEl.selected = true;
+            const optionValue = (opt && typeof opt === 'object') ? String(opt.value ?? '') : String(opt);
+            const optionLabel = (opt && typeof opt === 'object') ? String(opt.label ?? optionValue) : optionValue;
+            optEl.value = optionValue;
+            optEl.textContent = optionLabel;
+            if (optionValue === String(currentVal ?? '')) optEl.selected = true;
             input.appendChild(optEl);
           });
 
@@ -158,10 +262,10 @@ export class ActionPaneUI {
           const slider = document.createElement('input');
           slider.type = 'range';
           slider.id = `input-${field.key}`;
-          slider.min = field.min !== undefined ? String(field.min) : '0';
-          slider.max = field.max !== undefined ? String(field.max) : '1';
-          slider.step = field.step !== undefined ? String(field.step) : '0.05';
-          slider.value = String(currentVal);
+          slider.min = displayMin !== undefined ? String(displayMin) : '0';
+          slider.max = displayMax !== undefined ? String(displayMax) : '1';
+          slider.step = displayStep !== undefined ? String(displayStep) : '0.05';
+          slider.value = String(displayVal);
           slider.style.cssText = 'flex:1;cursor:pointer;';
           const valBadge = document.createElement('span');
           valBadge.id = `val-${field.key}`;
@@ -171,12 +275,13 @@ export class ActionPaneUI {
             if (!Number.isFinite(num)) return String(v);
             return (field.step && Number(field.step) >= 1) ? `${num.toFixed(0)}°` : num.toFixed(2);
           };
-          valBadge.textContent = fmtVal(currentVal);
+          valBadge.textContent = isLength ? `${Number(displayVal).toFixed(3)} ${displayUnit}` : fmtVal(displayVal);
           slider.addEventListener('input', (e) => {
             const parsed = parseFloat(e.target.value);
-            const finalVal = Number.isFinite(parsed) ? parsed : 0;
+            const shownVal = Number.isFinite(parsed) ? parsed : 0;
+            const finalVal = shownVal * unitScale;
             this.activeParams[field.key] = finalVal;
-            valBadge.textContent = fmtVal(finalVal);
+            valBadge.textContent = isLength ? `${shownVal.toFixed(3)} ${displayUnit}` : fmtVal(shownVal);
             this.onParamChange(field.key, finalVal, this.activeParams);
           });
           wrap.appendChild(slider);
@@ -199,12 +304,15 @@ export class ActionPaneUI {
           input = document.createElement('input');
           input.type = field.type || 'number';
           input.id = `input-${field.key}`;
-          input.step = field.step || '1.0';
-          input.value = currentVal;
+          input.step = displayStep !== undefined ? String(displayStep) : '1.0';
+          if (displayMin !== undefined) input.min = String(displayMin);
+          if (displayMax !== undefined) input.max = String(displayMax);
+          input.value = displayVal;
           input.addEventListener('input', (e) => {
-            const parsed = field.type === 'number' ? (parseFloat(e.target.value) || 0) : e.target.value;
-            this.activeParams[field.key] = parsed;
-            this.onParamChange(field.key, parsed, this.activeParams);
+            const shown = field.type === 'number' ? (parseFloat(e.target.value) || 0) : e.target.value;
+            const canonical = field.type === 'number' && isLength ? displayToMillimeters(shown, displayUnit) : shown;
+            this.activeParams[field.key] = canonical;
+            this.onParamChange(field.key, canonical, this.activeParams);
           });
         }
 
@@ -224,18 +332,48 @@ export class ActionPaneUI {
     const commitBtn = document.createElement('button');
     commitBtn.textContent = 'Commit Operation';
     commitBtn.className = 'btn-action-commit';
-    commitBtn.onclick = () => {
-      if (commitBtn.dataset.committed === '1') return;
-      const cmd = (tool && (tool.command || tool.id)) || '';
-      const isPrimitive = cmd.startsWith('CREATE_') || cmd.startsWith('PRIMITIVE_') || cmd.startsWith('PRIM_') || cmd.startsWith('btn-prim-');
+    let commitInFlight = false;
+    commitBtn.type = 'button';
+    commitBtn.onclick = async () => {
+      if (commitInFlight || commitBtn.dataset.committed === '1') return;
       const payload = this.getFormData(schema);
-      if (isPrimitive) {
-        commitBtn.dataset.committed = '1';
-        commitBtn.disabled = true;
-      }
-      this.onExecute(payload);
-      if (isPrimitive) {
-        this.unmount();
+      // Preserve the command's original label across validation failures and
+      // retries. Sketch uses the same Commit Operation label through its lifecycle.
+      const originalLabel = commitBtn.textContent || 'Commit Operation';
+      commitInFlight = true;
+      commitBtn.dataset.inFlight = '1';
+      commitBtn.disabled = true;
+      commitBtn.textContent = 'Committing…';
+      try {
+        // Await the full GUI -> API -> document -> DAG response. A click must
+        // never silently disappear while an asynchronous feature is running.
+        const result = await Promise.resolve(this.onExecute(payload));
+        const committed = !!result && result.status !== 'error' && !result.error && (
+          result.status === 'success' || !!result.document || !!result.part_id || !!result.modified_part_id
+        );
+        if (committed) {
+          commitBtn.dataset.committed = '1';
+          commitBtn.textContent = 'Committed';
+          commitBtn.disabled = true;
+        } else if (result && result.status === 'continue') {
+          // Retain support for other multi-step commands. Sketch plane setup is
+          // handled before Commit Operation is enabled, so sketch commit itself
+          // always returns a final success or retryable error.
+          commitBtn.disabled = false;
+          commitBtn.textContent = String(result.buttonLabel || originalLabel);
+        } else {
+          // Validation failures and rejected requests remain retryable. The
+          // command handler has already placed its detailed message in the pane.
+          commitBtn.disabled = false;
+          commitBtn.textContent = originalLabel;
+        }
+      } catch (error) {
+        commitBtn.disabled = false;
+        commitBtn.textContent = originalLabel;
+        this.showStatus(tool, String(error?.message || error || 'Operation failed.'), 'error');
+      } finally {
+        commitInFlight = false;
+        commitBtn.dataset.inFlight = '0';
       }
     };
 
@@ -251,10 +389,51 @@ export class ActionPaneUI {
     btnRow.appendChild(cancelBtn);
     form.appendChild(btnRow);
     this.container.appendChild(form);
+
+    // A through-all hole has no user-controlled blind depth. Keep the field
+    // visible for context, but disable it while the through-all option is on.
+    if (['FEATURE_HOLE', 'FEATURE_POCKET'].includes(tool?.command || tool?.id)) {
+      const throughAll = form.querySelector('#input-through_all');
+      const depthInput = form.querySelector('#input-depth_mm');
+      const depthRow = depthInput?.closest('.form-row');
+      const syncDepthState = () => {
+        if (!depthInput || !throughAll) return;
+        depthInput.disabled = !!throughAll.checked;
+        if (depthRow) depthRow.style.opacity = throughAll.checked ? '0.45' : '1';
+      };
+      throughAll?.addEventListener('change', syncDepthState);
+      syncDepthState();
+    }
+  }
+
+  setCommitButtonLabel(label) {
+    const button = this.container?.querySelector('.btn-action-commit');
+    if (!button || button.dataset.committed === '1' || button.dataset.inFlight === '1') return false;
+    button.textContent = String(label || 'Commit Operation');
+    return true;
+  }
+
+  setCommitButtonEnabled(enabled) {
+    const button = this.container?.querySelector('.btn-action-commit');
+    if (!button || button.dataset.committed === '1' || button.dataset.inFlight === '1') return false;
+    button.disabled = !enabled;
+    button.dataset.waitingForSetup = enabled ? '0' : '1';
+    return true;
+  }
+
+  markCommitComplete(label = 'Committed') {
+    const button = this.container?.querySelector('.btn-action-commit');
+    if (!button) return false;
+    button.dataset.committed = '1';
+    button.disabled = true;
+    button.textContent = String(label);
+    return true;
   }
 
   showStatus(toolOrTitle, message, level = 'info') {
     if (!this.container) return;
+    this._activatePane({ subtitle: typeof toolOrTitle === 'string' ? toolOrTitle : (toolOrTitle?.label || toolOrTitle?.command || 'CAD operation'), stateLabel: level === 'error' ? 'Error' : (level === 'success' ? 'Complete' : 'Active'), level: level === 'info' ? 'active' : level });
+    this.paneView?.setStatus?.(message, level === 'info' ? 'active' : level);
     const isErr = level === 'error';
     const isOk = level === 'success';
     const borderCol = isErr ? 'rgba(239,68,68,0.45)' : (isOk ? 'rgba(16,185,129,0.45)' : 'rgba(56,189,248,0.35)');
@@ -272,27 +451,45 @@ export class ActionPaneUI {
     }
   }
 
-  showResult({ title, message, metrics = null, codeText = null, downloadName = null }) {
+  showResult({ title, message, metrics = null, codeText = null, downloadName = null, stdout = '', stderr = '', status = 'success' }) {
     if (!this.container) return;
+    const failed = status === 'error';
+    this._activatePane({ subtitle: title || 'Operation result', stateLabel: failed ? 'Error' : 'Complete', level: failed ? 'error' : 'success' });
+    this.paneView?.setStatus?.(message || (failed ? 'Operation failed.' : 'Operation completed.'), failed ? 'error' : 'success');
     this.onRequestOpen(this.activeTool);
     let rowsHtml = '';
     if (metrics && typeof metrics === 'object') {
       rowsHtml = '<div style="display:grid;grid-template-columns:1fr auto;gap:4px 10px;margin-top:6px;font-size:11px;">' +
-        Object.entries(metrics).map(([k, v]) =>
+        Object.entries(metrics).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) =>
           `<span style="color:var(--text-muted);">${this._escapeHtml(k)}</span><span style="font-family:ui-monospace,monospace;text-align:right;color:var(--accent-color);">${this._escapeHtml(v)}</span>`
         ).join('') +
         '</div>';
     }
-    let codeHtml = '';
-    if (codeText) {
-      codeHtml = `<pre style="margin-top:6px;max-height:150px;overflow:auto;padding:6px;border-radius:4px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.08);font-size:10px;font-family:ui-monospace,monospace;white-space:pre;">${this._escapeHtml(codeText)}</pre>`;
+    const hasTranscript = !!(codeText || stdout || stderr);
+    let transcriptHtml = '';
+    if (hasTranscript) {
+      const block = (label, value, color = 'var(--text-main)') => value
+        ? `<div style="margin-top:7px;"><div style="font-size:9px;letter-spacing:.06em;color:var(--text-muted);margin-bottom:3px;">${label}</div><pre style="margin:0;max-height:130px;overflow:auto;padding:7px;border-radius:4px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.08);font-size:10px;color:${color};font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;">${this._escapeHtml(value)}</pre></div>`
+        : '';
+      transcriptHtml = `<details open class="gp3d-python-transcript" style="margin-top:8px;border-top:1px solid var(--border-panel);padding-top:7px;"><summary style="cursor:pointer;font-size:10px;color:var(--accent-color);font-weight:600;">Python / Execution Transcript</summary>${block('COMMAND', codeText)}${block('STDOUT', stdout, '#a7f3d0')}${block('STDERR', stderr, '#fca5a5')}</details>`;
     }
     const card = document.createElement('div');
-    card.style.cssText = 'margin-top:6px;padding:8px 10px;border-radius:5px;border:1px solid rgba(16,185,129,0.4);background:rgba(16,185,129,0.08);font-size:11px;';
-    card.innerHTML = `<strong style="display:block;color:#6ee7b7;margin-bottom:2px;">${this._escapeHtml(title || 'Result')}</strong>` +
+    card.style.cssText = `margin-top:6px;padding:8px 10px;border-radius:5px;border:1px solid ${failed ? 'rgba(239,68,68,.45)' : 'rgba(16,185,129,.4)'};background:${failed ? 'rgba(239,68,68,.07)' : 'rgba(16,185,129,.08)'};font-size:11px;`;
+    card.innerHTML = `<strong style="display:block;color:${failed ? '#fca5a5' : '#6ee7b7'};margin-bottom:2px;">${this._escapeHtml(title || 'Result')}</strong>` +
       (message ? `<div style="line-height:1.35;">${this._escapeHtml(message)}</div>` : '') +
-      rowsHtml + codeHtml;
+      rowsHtml + transcriptHtml;
 
+    if (codeText) {
+      const copyBtn = document.createElement('button');
+      copyBtn.textContent = 'Copy Python Command';
+      copyBtn.className = 'btn-action-cancel';
+      copyBtn.style.marginTop = '7px';
+      copyBtn.onclick = async () => {
+        try { await navigator.clipboard.writeText(codeText); copyBtn.textContent = 'Copied'; }
+        catch (_) { copyBtn.textContent = 'Clipboard unavailable'; }
+      };
+      card.appendChild(copyBtn);
+    }
     if (codeText && downloadName) {
       const dlBtn = document.createElement('button');
       dlBtn.textContent = `Download ${downloadName}`;
@@ -325,6 +522,7 @@ export class ActionPaneUI {
   unmount() {
     this.activeTool = null;
     this.activeParams = {};
+    this.paneView?.activate?.({ title: 'CAD / MODELING', subtitle: 'Ready', stateLabel: 'Idle', level: 'idle' });
     if (this.container) {
       this.container.innerHTML = '<div class="pane-placeholder">No Active Tool Operation</div>';
     }
@@ -332,9 +530,11 @@ export class ActionPaneUI {
 
   updateFromGizmoDelta(paramKey, value) {
     if (!this.activeTool) return;
-    const el = document.getElementById(`input-${paramKey}`);
+    const el = this.container?.querySelector(`#input-${paramKey}`);
     if (el) {
-      el.value = typeof value === 'number' ? value.toFixed(2) : value;
+      const scale = this._fieldUnitScales?.[paramKey] || 1.0;
+      const shown = typeof value === 'number' ? value / scale : value;
+      el.value = typeof shown === 'number' ? shown.toFixed(3) : shown;
       this.activeParams[paramKey] = value;
     }
   }
@@ -343,14 +543,15 @@ export class ActionPaneUI {
     const data = {};
     if (!Array.isArray(schema)) return this.activeParams;
     schema.forEach((f) => {
-      const el = document.getElementById(`input-${f.key}`);
+      const el = this.container?.querySelector(`#input-${f.key}`);
       if (!el) {
         data[f.key] = this.activeParams[f.key] ?? f.default;
       } else if (f.type === 'boolean') {
         data[f.key] = el.checked;
       } else if (f.type === 'number' || f.type === 'range') {
         const parsed = parseFloat(el.value);
-        data[f.key] = Number.isFinite(parsed) ? parsed : 0;
+        const value = Number.isFinite(parsed) ? parsed : 0;
+        data[f.key] = value * (this._fieldUnitScales?.[f.key] || 1.0);
       } else {
         data[f.key] = el.value;
       }
@@ -398,8 +599,7 @@ export class ActionPaneUI {
       case 'FEATURE_CHAMFER':
       case 'btn-feat-chamfer':
         return [
-          { key: 'distance_mm', label: 'Chamfer Dist (mm)', type: 'number', default: 5.0, step: 0.5 },
-          { key: 'angle_deg', label: 'Angle (°)', type: 'number', default: 45.0, step: 1.0 },
+          { key: 'distance_mm', label: 'Chamfer Distance (mm)', type: 'number', default: 5.0, step: 0.5 },
         ];
       case 'FEATURE_SHELL':
       case 'btn-feat-shell':
@@ -409,8 +609,18 @@ export class ActionPaneUI {
       case 'FEATURE_HOLE':
       case 'btn-feat-hole':
         return [
-          { key: 'diameter_mm', label: 'Hole Dia (mm)', type: 'number', default: 12.0, step: 1.0 },
+          { key: 'diameter_mm', label: 'Hole Diameter (mm)', type: 'number', default: 12.0, step: 1.0 },
           { key: 'depth_mm', label: 'Depth (mm)', type: 'number', default: 30.0, step: 5.0 },
+          { key: 'through_all', label: 'Through All', type: 'boolean', default: false },
+        ];
+      case 'FEATURE_POCKET':
+      case 'btn-feat-pocket':
+        return [
+          { key: 'target_part_id', label: 'Target Body', type: 'select', options: [], default: '' },
+          { key: 'sketch_id', label: 'Profile Sketch', type: 'select', options: [], default: '' },
+          { key: 'depth_mm', label: 'Pocket Depth (mm)', type: 'number', default: 20.0, min: 0.1, step: 1.0 },
+          { key: 'through_all', label: 'Through All', type: 'boolean', default: false },
+          { key: 'reverse_direction', label: 'Reverse Direction', type: 'boolean', default: false },
         ];
       default:
         return [];

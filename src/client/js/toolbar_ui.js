@@ -14,7 +14,7 @@ const CLIENT_LOCAL_COMMANDS = new Set([
   'SELECTION_FILTER_PART', 'SELECTION_FILTER_FACE', 'SELECTION_FILTER_EDGE', 'SELECTION_FILTER_VERTEX',
   'SNAP_TOGGLE',
   'VIEW_FIT', 'VIEW_ZOOM_IN', 'VIEW_ZOOM_OUT', 'VIEW_ISOMETRIC', 'VIEW_TOP', 'VIEW_FRONT', 'VIEW_RIGHT',
-  'SKETCH_NEW', 'SKETCH_LINE', 'SKETCH_RECTANGLE', 'SKETCH_CIRCLE', 'SKETCH_ARC',
+  'SKETCH_NEW', 'SKETCH_LINE', 'SKETCH_RECTANGLE', 'SKETCH_SQUARE', 'SKETCH_CIRCLE', 'SKETCH_ARC',
   'SKETCH_POLYLINE', 'SKETCH_POLYGON_DRAFT', 'SKETCH_ELLIPSE', 'SKETCH_TRIM', 'SKETCH_OFFSET',
   'SYSTEM_PREFERENCES', 'SYSTEM_HELP', 'COLLAB_SHARE', 'SCRIPT_RUNNER',
   'MESH_SPLIT', 'CNC_GCODE_EXPORT',
@@ -117,6 +117,7 @@ export class ToolbarUI {
 
     const catIcons = {
       'Fasteners': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><circle cx="12" cy="12" r="4"/></svg>',
+      'Electrical': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
       'Wiring & Electrical': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
       'PCB': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>',
       'Gears': '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cbd5e1" stroke-width="2" style="vertical-align:-2px;margin-right:3px"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
@@ -140,8 +141,7 @@ export class ToolbarUI {
           gDiv.className = 'tool-group';
           const label = document.createElement('span');
           label.className = 'group-label';
-          const displayCat = cat === 'Wiring & Electrical' ? 'Electrical / Wiring / PCB' : cat;
-          label.innerHTML = `${catIcons[cat] || ''}${displayCat}`;
+          label.innerHTML = `${catIcons[cat] || ''}${cat}`;
           gDiv.appendChild(label);
           rowDiv.appendChild(gDiv);
           groupsByCat.set(cat, gDiv);
@@ -177,6 +177,32 @@ export class ToolbarUI {
 
       this.container.appendChild(rowDiv);
     });
+
+    // Electrical is one toolbar even when a future manifest spreads PCB or
+    // wiring commands across different ribbon rows. Reparent buttons into the
+    // first Electrical group instead of rendering duplicate category groups.
+    const electricalCategories = new Set(['electrical', 'wiring & electrical', 'pcb']);
+    const electricalGroups = Array.from(this.container.querySelectorAll('.tool-group')).filter((group) => {
+      const label = group.querySelector('.group-label');
+      return electricalCategories.has(String(label?.textContent || '').trim().toLowerCase());
+    });
+    if (electricalGroups.length) {
+      const primary = electricalGroups[0];
+      const primaryLabel = primary.querySelector('.group-label');
+      if (primaryLabel) primaryLabel.innerHTML = `${catIcons.Electrical || ''}Electrical`;
+      for (const extra of electricalGroups.slice(1)) {
+        for (const button of Array.from(extra.children).filter((child) => child.classList?.contains('tool-btn'))) {
+          button.dataset.category = 'Electrical';
+          primary.appendChild(button);
+        }
+        const row = extra.closest('.ribbon-row');
+        extra.remove();
+        if (row && !row.querySelector('.tool-group')) row.remove();
+      }
+      for (const button of Array.from(primary.children).filter((child) => child.classList?.contains('tool-btn'))) {
+        button.dataset.category = 'Electrical';
+      }
+    }
 
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
       window.lucide.createIcons();
@@ -252,8 +278,8 @@ export class ToolbarUI {
     const cmd = tool.command || tool.id;
     const isLocal = CLIENT_LOCAL_COMMANDS.has(cmd) || cmd.startsWith('EXPORT_') || cmd.startsWith('SHADING_') || cmd.startsWith('SELECTION_FILTER_') || cmd.startsWith('ANIMATION_');
     if (isLocal) {
-      this.onActionExecuted(tool, overrideParams);
-      return;
+      await this.onActionExecuted(tool, overrideParams);
+      return overrideParams;
     }
 
     try {
@@ -280,10 +306,13 @@ export class ToolbarUI {
           data = { status: 'error', error: `HTTP ${res.status}` };
         }
       }
-      this.onActionExecuted(tool, data);
+      await this.onActionExecuted(tool, data);
+      return data;
     } catch (err) {
       console.warn(`[ToolbarUI] Execution error for action ${tool.id}:`, err);
-      this.onActionExecuted(tool, { status: 'error', error: String(err.message || err), action: tool.id });
+      const errorData = { status: 'error', error: String(err.message || err), action: tool.id };
+      await this.onActionExecuted(tool, errorData);
+      return errorData;
     }
   }
 

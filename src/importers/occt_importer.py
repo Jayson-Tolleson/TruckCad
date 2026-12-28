@@ -115,20 +115,13 @@ def _load_occt_bindings() -> Tuple[str, Dict[str, Any]]:
 
 
 def _get_bbox_limits(bbox: Any) -> Tuple[float, float, float, float, float, float]:
-    """
-    Compatible bounding box limit extraction for cadquery-ocp 8.x (CornerMin/CornerMax)
-    and older OCP / pythonocc-core (Get).
-    """
+    """Read bounding-box corners without the fragile Bnd_Box.Get() conversion."""
     if bbox.IsVoid():
         return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-    try:
-        cmin = bbox.CornerMin()
-        cmax = bbox.CornerMax()
-        return (float(cmin.X()), float(cmin.Y()), float(cmin.Z()),
-                float(cmax.X()), float(cmax.Y()), float(cmax.Z()))
-    except Exception:
-        xmin, ymin, zmin, xmax, ymax, zmax = bbox.Get()
-        return (float(xmin), float(ymin), float(zmin), float(xmax), float(ymax), float(zmax))
+    cmin = bbox.CornerMin()
+    cmax = bbox.CornerMax()
+    return (float(cmin.X()), float(cmin.Y()), float(cmin.Z()),
+            float(cmax.X()), float(cmax.Y()), float(cmax.Z()))
 
 
 def export_shape_to_step_bytes(shape: Any, progress_cb: Any = None) -> bytes:

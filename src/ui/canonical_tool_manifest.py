@@ -25,7 +25,7 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "legacy_ids": ["btn-session-new"],
         "schema": [
             {"key": "doc_title", "label": "Document Title", "type": "text", "default": "New_Part_001"},
-            {"key": "unit", "label": "Default Units", "type": "select", "options": ["mm", "in"], "default": "mm"}
+            {"key": "unit", "label": "Default Units", "type": "select", "options": ["in", "mm"], "default": "in"}
         ]
     },
     {
@@ -590,6 +590,18 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         ]
     },
     {
+        "id": "btn-sketch-square",
+        "label": "Square",
+        "category": "Draft Tools",
+        "tooltip": "Draw a constrained square profile on the active sketch plane",
+        "icon": "square",
+        "hotkey": None,
+        "command": "SKETCH_SQUARE",
+        "row": 2,
+        "legacy_ids": [],
+        "schema": []
+    },
+    {
         "id": "btn-sketch-circle",
         "label": "Circle",
         "category": "Draft Tools",
@@ -879,6 +891,18 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         ]
     },
     {
+        "id": "btn-feat-ruled-surface",
+        "label": "Ruled Surface",
+        "category": "Features",
+        "tooltip": "Create a ruled surface from selected edges or a closed edge ring",
+        "icon": "layers",
+        "hotkey": None,
+        "command": "FEATURE_RULED_SURFACE",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": []
+    },
+    {
         "id": "btn-feat-fillet",
         "label": "Fillet 3D",
         "category": "Features",
@@ -889,7 +913,7 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 3,
         "legacy_ids": ["btn-mod-fillet"],
         "schema": [
-            {"key": "radius_mm", "label": "Fillet Radius (mm)", "type": "number", "default": 10.0, "step": 1.0}
+            {"key": "radius_mm", "label": "Fillet Radius (mm)", "type": "number", "default": 10.0, "min": 0.1, "step": 0.5}
         ]
     },
     {
@@ -903,8 +927,7 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 3,
         "legacy_ids": ["btn-mod-chamfer"],
         "schema": [
-            {"key": "distance_mm", "label": "Chamfer Distance (mm)", "type": "number", "default": 5.0, "step": 1.0},
-            {"key": "angle_deg", "label": "Bevel Angle (°)", "type": "number", "default": 45.0, "step": 5.0}
+            {"key": "distance_mm", "label": "Chamfer Distance (mm)", "type": "number", "default": 5.0, "min": 0.1, "step": 0.5}
         ]
     },
     {
@@ -918,7 +941,7 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 3,
         "legacy_ids": ["btn-mod-shell"],
         "schema": [
-            {"key": "thickness_mm", "label": "Wall Thickness (mm)", "type": "number", "default": 3.0, "step": 0.5}
+            {"key": "thickness_mm", "label": "Wall Thickness (mm)", "type": "number", "default": 3.0, "min": 0.1, "step": 0.5}
         ]
     },
     {
@@ -940,16 +963,34 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "id": "btn-feat-hole",
         "label": "Hole Wizard",
         "category": "Features",
-        "tooltip": "Create standard counterbore/countersunk hole",
+        "tooltip": "Cut a blind or through-hole normal to a selected face",
         "icon": "circle",
         "hotkey": None,
         "command": "FEATURE_HOLE",
         "row": 3,
         "legacy_ids": [],
         "schema": [
-            {"key": "diameter_mm", "label": "Hole Dia (mm)", "type": "number", "default": 12.0, "step": 1.0},
-            {"key": "depth_mm", "label": "Depth (mm)", "type": "number", "default": 30.0, "step": 5.0},
-            {"key": "hole_type", "label": "Hole Type", "type": "select", "options": ["Simple", "Counterbore", "Countersink", "Tapped"], "default": "Simple"}
+            {"key": "diameter_mm", "label": "Hole Diameter (mm)", "type": "number", "default": 12.0, "min": 0.1, "step": 0.5},
+            {"key": "depth_mm", "label": "Depth (mm)", "type": "number", "default": 30.0, "min": 0.1, "step": 1.0},
+            {"key": "through_all", "label": "Through All", "type": "boolean", "default": False}
+        ]
+    },
+    {
+        "id": "btn-feat-pocket",
+        "label": "Pocket",
+        "category": "Features",
+        "tooltip": "Cut closed Draft Object profiles from a selected solid body",
+        "icon": "scissors",
+        "hotkey": None,
+        "command": "FEATURE_POCKET",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": [
+            {"key": "target_part_id", "label": "Target Body", "type": "select", "options": [], "default": ""},
+            {"key": "sketch_id", "label": "Profile Sketch", "type": "select", "options": [], "default": ""},
+            {"key": "depth_mm", "label": "Pocket Depth (mm)", "type": "number", "default": 20.0, "min": 0.1, "step": 1.0},
+            {"key": "through_all", "label": "Through All", "type": "boolean", "default": False},
+            {"key": "reverse_direction", "label": "Reverse Direction", "type": "boolean", "default": False}
         ]
     },
     {
@@ -963,8 +1004,13 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 3,
         "legacy_ids": ["btn-insp-section"],
         "schema": [
-            {"key": "plane_axis", "label": "Clip Axis", "type": "select", "options": ["X", "Y", "Z"], "default": "Z"},
-            {"key": "clip_offset_mm", "label": "Section Offset (mm)", "type": "number", "default": 0.0, "step": 5.0}
+            {"key": "plane_axis", "label": "Section Axis", "type": "select", "options": ["X", "Y", "Z"], "default": "Z"},
+            {"key": "spacing_mode", "label": "Distribution Mode", "type": "select", "options": ["Start + N + Spacing", "Start -> End (N evenly)"], "default": "Start + N + Spacing"},
+            {"key": "start_offset_mm", "label": "Start Offset (mm)", "type": "number", "default": 0.0, "step": 5.0},
+            {"key": "section_count", "label": "Section Count (N)", "type": "number", "default": 3, "step": 1, "min": 1, "max": 100},
+            {"key": "spacing_mm", "label": "Spacing (mm)", "type": "number", "default": 25.4, "step": 5.0},
+            {"key": "end_offset_mm", "label": "End Offset (mm)", "type": "number", "default": 101.6, "step": 5.0},
+            {"key": "samples_per_edge", "label": "Curve Samples / Edge", "type": "number", "default": 16, "step": 4, "min": 2, "max": 128}
         ]
     },
 
@@ -1394,8 +1440,8 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "legacy_ids": [],
         "schema": [
             {"key": "kind", "label": "Fastener Type", "type": "select", "options": ["Hex Bolt", "Socket Cap Screw", "Hex Nut", "Flat Washer", "Sheet Metal Screw", "Wood Screw", "Phillips Flat Head", "Truss Head Screw", "Lag Bolt", "Carriage Bolt"], "default": "Hex Bolt"},
-            {"key": "unit_system", "label": "Standard", "type": "select", "options": ["Metric (ISO)", "Imperial (ANSI/SAE)"], "default": "Metric (ISO)"},
-            {"key": "size", "label": "Size", "type": "select", "options": ["M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14", "M16", "M20", "M24", "#6-32", "#8-32", "#10-24", "1/4-20", "5/16-18", "3/8-16", "1/2-13", "5/8-11", "3/4-10", "1-8"], "default": "M10"},
+            {"key": "unit_system", "label": "Standard", "type": "select", "options": ["Imperial (ANSI/SAE)", "Metric (ISO)"], "default": "Imperial (ANSI/SAE)"},
+            {"key": "size", "label": "Size", "type": "select", "options": ["#6-32", "#8-32", "#10-24", "1/4-20", "5/16-18", "3/8-16", "1/2-13", "5/8-11", "3/4-10", "1-8", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14", "M16", "M20", "M24"], "default": "1/2-13"},
             {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 40.0, "step": 5.0},
             {"key": "thread_style", "label": "Threads", "type": "select", "options": ["Simple (Cosmetic)", "Complex (3D Helical)"], "default": "Simple (Cosmetic)"},
             {"key": "quality", "label": "Quality", "type": "select", "options": ["Rough", "Clean", "Mfg"], "default": "Clean"}
@@ -1405,24 +1451,29 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
     {
         "id": "btn-wire-draw",
         "label": "Wire",
-        "category": "Wiring & Electrical",
-        "tooltip": "Create cylindrical wire/cable run by gauge (24 AWG to 1000 kcmil)",
+        "category": "Electrical",
+        "tooltip": "Comprehensive wire & 3D wire routing tool (straight runs, S-Bend, L-Bend, U-Loop, Direct)",
         "icon": "zap",
         "hotkey": None,
         "command": "WIRE_CREATE",
         "row": 3,
-        "legacy_ids": [],
+        "legacy_ids": ["btn-wire-route"],
         "schema": [
+            {"key": "mode", "label": "Wire / Route Mode", "type": "select", "options": ["Straight Run", "S-Bend", "90-Deg L-Bend", "U-Loop", "Direct"], "default": "Straight Run"},
             {"key": "gauge", "label": "Wire Gauge", "type": "select", "options": ["24 AWG", "22 AWG", "20 AWG", "18 AWG", "16 AWG", "14 AWG", "12 AWG", "10 AWG", "8 AWG", "6 AWG", "4 AWG", "2 AWG", "1/0 AWG", "2/0 AWG", "4/0 AWG", "250 kcmil", "500 kcmil", "750 kcmil", "1000 kcmil"], "default": "12 AWG"},
-            {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 300.0, "step": 10.0},
+            {"key": "length_mm", "label": "Straight Length (mm)", "type": "number", "default": 300.0, "step": 10.0},
+            {"key": "run_x_mm", "label": "Route Run X (mm)", "type": "number", "default": 220.0, "step": 10.0},
+            {"key": "run_y_mm", "label": "Route Run Y (mm)", "type": "number", "default": 120.0, "step": 10.0},
+            {"key": "run_z_mm", "label": "Route Rise Z (mm)", "type": "number", "default": 60.0, "step": 10.0},
             {"key": "insulation", "label": "Insulation Color", "type": "select", "options": ["Red (+)", "Black (-)", "Yellow", "Green (GND)", "Blue", "Orange (HV)"], "default": "Red (+)"},
-            {"key": "voltage_rating", "label": "Spec / Rating", "type": "select", "options": ["12V Auto (TXL)", "60V DC", "300V UL", "600V THHN", "1000V EV HV"], "default": "600V THHN"}
+            {"key": "voltage_rating", "label": "Spec / Rating", "type": "select", "options": ["12V Auto (TXL)", "60V DC", "300V UL", "600V THHN", "1000V EV HV"], "default": "600V THHN"},
+            {"key": "quality", "label": "Route Quality", "type": "select", "options": ["Rough", "Clean", "Mfg"], "default": "Clean"}
         ]
     },
     {
         "id": "btn-elec-component",
         "label": "Component",
-        "category": "Wiring & Electrical",
+        "category": "Electrical",
         "tooltip": "Add Terminal Lug, Copper Busbar, or Fuse/Relay Block",
         "icon": "plug",
         "hotkey": None,
@@ -1436,31 +1487,11 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
             {"key": "thickness_mm", "label": "Thickness (mm)", "type": "number", "default": 6.0, "step": 1.0}
         ]
     },
-    # 9. PCB Toolbar
-    {
-        "id": "btn-wire-route",
-        "label": "Route Wire",
-        "category": "Wiring & Electrical",
-        "tooltip": "Route a curved 3D wire path between points with bend radius & gauge",
-        "icon": "git-branch",
-        "hotkey": None,
-        "command": "WIRE_ROUTE",
-        "row": 3,
-        "legacy_ids": [],
-        "schema": [
-            {"key": "gauge", "label": "Wire Gauge", "type": "select", "options": ["24 AWG", "22 AWG", "20 AWG", "18 AWG", "16 AWG", "14 AWG", "12 AWG", "10 AWG", "8 AWG", "6 AWG", "4 AWG", "2 AWG", "1/0 AWG", "2/0 AWG", "4/0 AWG", "250 kcmil", "500 kcmil", "750 kcmil", "1000 kcmil"], "default": "12 AWG"},
-            {"key": "route_style", "label": "Route Style", "type": "select", "options": ["S-Bend", "90-Deg L-Bend", "U-Loop", "Direct"], "default": "S-Bend"},
-            {"key": "run_x_mm", "label": "Run X (mm)", "type": "number", "default": 220.0, "step": 10.0},
-            {"key": "run_y_mm", "label": "Run Y (mm)", "type": "number", "default": 120.0, "step": 10.0},
-            {"key": "run_z_mm", "label": "Rise Z (mm)", "type": "number", "default": 60.0, "step": 10.0},
-            {"key": "insulation", "label": "Insulation Color", "type": "select", "options": ["Red (+)", "Black (-)", "Yellow", "Green (GND)", "Blue", "Orange (HV)"], "default": "Red (+)"},
-            {"key": "quality", "label": "Quality", "type": "select", "options": ["Rough", "Clean", "Mfg"], "default": "Clean"}
-        ]
-    },
+    # 9. PCB Toolbar (Wire Routing consolidated into Wire; PCB consolidated into PCB Lab)
     {
         "id": "btn-wire-bundle",
         "label": "Harness Bundle",
-        "category": "Wiring & Electrical",
+        "category": "Electrical",
         "tooltip": "Create a loom/sleeve wire harness bundle with P-clamps",
         "icon": "layers",
         "hotkey": None,
@@ -1474,24 +1505,7 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
             {"key": "clamps", "label": "Clamp Count", "type": "number", "default": 3, "step": 1}
         ]
     },
-    {
-        "id": "btn-pcb-board",
-        "label": "PCB Board",
-        "category": "Wiring & Electrical",
-        "tooltip": "Create FR-4 PCB substrate or SMD/DIP electronic component",
-        "icon": "cpu",
-        "hotkey": None,
-        "command": "PCB_CREATE",
-        "row": 3,
-        "legacy_ids": [],
-        "schema": [
-            {"key": "kind", "label": "PCB Element", "type": "select", "options": ["FR-4 Board", "QFP/SMD IC", "DIP Header", "Electrolytic Cap"], "default": "FR-4 Board"},
-            {"key": "width_mm", "label": "Width (mm)", "type": "number", "default": 100.0, "step": 5.0},
-            {"key": "height_mm", "label": "Depth (mm)", "type": "number", "default": 80.0, "step": 5.0},
-            {"key": "thickness_mm", "label": "Thickness (mm)", "type": "number", "default": 1.6, "step": 0.2},
-            {"key": "soldermask", "label": "Solder Mask", "type": "select", "options": ["Green", "Matte Black", "Blue", "Red", "White"], "default": "Green"}
-        ]
-    },
+
 ]
 
 ICON_LIBRARY: str = "lucide"
@@ -1592,13 +1606,14 @@ BUTTON_BEHAVIOR_MAP = {
     "SELECTION_FILTER_VERTEX": "toggle",
     "SNAP_TOGGLE": "toggle",
     "ASSEMBLY_OVERLAY_TOGGLE": "toggle",
-    "SKETCH_LINE": "toggle",
-    "SKETCH_RECTANGLE": "toggle",
-    "SKETCH_CIRCLE": "toggle",
-    "SKETCH_ARC": "toggle",
-    "SKETCH_POLYLINE": "toggle",
-    "SKETCH_POLYGON_DRAFT": "toggle",
-    "SKETCH_ELLIPSE": "toggle",
+    "SKETCH_LINE": "instant",
+    "SKETCH_RECTANGLE": "instant",
+    "SKETCH_SQUARE": "instant",
+    "SKETCH_CIRCLE": "instant",
+    "SKETCH_ARC": "instant",
+    "SKETCH_POLYLINE": "instant",
+    "SKETCH_POLYGON_DRAFT": "instant",
+    "SKETCH_ELLIPSE": "instant",
     # Animation playback controls
     "ANIMATION_PLAY": "playback",
     "ANIMATION_PAUSE": "playback",

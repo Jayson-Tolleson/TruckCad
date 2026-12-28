@@ -1,0 +1,48 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+
+const index = fs.readFileSync(new URL('../src/client/index.html', import.meta.url), 'utf8');
+const toolbar = fs.readFileSync(new URL('../src/client/js/toolbar_ui.js', import.meta.url), 'utf8');
+const pane = fs.readFileSync(new URL('../src/client/js/action_pane_ui.js', import.meta.url), 'utf8');
+const tree = fs.readFileSync(new URL('../src/client/js/assembly_tree.js', import.meta.url), 'utf8');
+const server = fs.readFileSync(new URL('../src/server/app.py', import.meta.url), 'utf8');
+const sketchOps = fs.readFileSync(new URL('../src/core/sketch_ops.py', import.meta.url), 'utf8');
+const manifest = fs.readFileSync(new URL('../src/ui/canonical_tool_manifest.py', import.meta.url), 'utf8');
+const gizmo = fs.readFileSync(new URL('../src/client/js/trackball_gizmo.js', import.meta.url), 'utf8');
+const inputController = fs.readFileSync(new URL('../src/client/js/input_controller.js', import.meta.url), 'utf8');
+
+assert.match(toolbar, /'SKETCH_SQUARE'/);
+assert.match(index, /'SKETCH_SQUARE': 'SQUARE'/);
+assert.match(sketchOps, /def register_draft_objects\(/);
+assert.match(sketchOps, /DRAFT_RECTANGLE/);
+assert.match(sketchOps, /DRAFT_SQUARE/);
+assert.match(sketchOps, /DRAFT_CIRCLE/);
+assert.match(server, /commit_sketch_to_document\(/);
+assert.match(sketchOps, /def register_draft_objects\(/);
+assert.match(server, /python_command=python_command/);
+assert.match(server, /command == "FEATURE_POCKET"/);
+assert.match(server, /pocket_sketch_profiles\(/);
+assert.match(server, /removed_volume_mm3/);
+assert.match(manifest, /"command": "FEATURE_POCKET"/);
+assert.match(index, /getSelectedDraftObjects/);
+assert.match(index, /const selectedDraftsForExtrude = cmd === 'FEATURE_EXTRUDE'/);
+assert.match(index, /merged\.draft_object_ids = selectedDraftsForExtrude\.map/);
+assert.match(server, /extrude_committed_sketch\(part, raw_dist, selected_draft_ids\)/);
+assert.match(sketchOps, /def extrude_committed_sketch\(/);
+assert.match(index, /window\.__gp3dPreviewPocket/);
+assert.match(index, /POCKET CUTTER PREVIEW/);
+assert.match(index, /draft_object_ids/);
+assert.match(index, /previewShapes/);
+assert.match(index, /outwardDot < 0/);
+assert.match(index, /title: 'Sketch Committed'/);
+assert.match(index, /A mouse click without movement is intentionally left as the first/);
+assert.match(index, /const gestureLength = Math\.hypot/);
+assert.match(tree, /onDraftObjectSelectionChange/);
+assert.match(pane, /Python \/ Execution Transcript/);
+assert.match(pane, /Copy Python Command/);
+assert.match(gizmo, /label: 'X'.*axisX/);
+assert.match(gizmo, /label: 'Y'.*axisY/);
+assert.match(gizmo, /label: 'Z'.*axisZ/);
+assert.match(inputController, /const nearPt4 = \[xNdc, yNdc, -1\.0, 1\.0\]/);
+
+console.log('Sketch DAG / Draft Object / individual Extrude / Pocket workflow source checks: PASS');

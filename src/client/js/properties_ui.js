@@ -1,3 +1,5 @@
+import { getLinearUnit, setLinearUnit } from './unit_preferences.js';
+
 /**
  * GeoParametric3D Editable Property Inspector & Metrology Subsystem (Right Drawer).
  * Supports two-way parameter synchronization for units, position, dimensions, transforms, physics, and PBR materials.
@@ -12,7 +14,7 @@ export class PropertiesUI {
     this.activePartId = 'part_001';
     this.state = {
       part_id: 'part_001',
-      units: 'mm',
+      units: getLinearUnit(),
       position: [0.0, 0.0, 0.0],
       dimensions: [304.8, 304.8, 304.8],
       scale: [1.0, 1.0, 1.0],
@@ -136,7 +138,7 @@ export class PropertiesUI {
     const unitSel = document.getElementById('prop-unit-select');
     if (unitSel) {
       unitSel.onchange = (e) => {
-        this.state.units = e.target.value;
+        this.state.units = setLinearUnit(e.target.value);
         this.render();
       };
     }
