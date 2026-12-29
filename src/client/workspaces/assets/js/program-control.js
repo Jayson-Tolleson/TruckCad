@@ -59,7 +59,7 @@ export function describeProgramEvent(event) {
       instructions: [
         'Stop and verify the spindle is stopped before handling the tool.',
         'Install the specified cutter and verify its diameter, flute length and stick-out.',
-        `Measure tool length and verify the controller offset H${event.lengthOffset ?? event.tool}.`,
+        'Measure tool length and verify the correct controller tool-length offset is selected; do not assume the H register matches the T number.',
         'Check collet retention, workholding clearance and safe retract clearance.',
         'Confirm the installed tool matches the program before continuing.'
       ]
@@ -134,7 +134,7 @@ export function enrichProgramEvents(source, parsed) {
       event.toolName = toolTable[tool]?.name || `Unlisted cutter T${tool}`;
       event.toolType = toolTable[tool]?.type || 'unknown';
       event.toolDiameter = toolTable[tool]?.diameter ?? null;
-      event.lengthOffset = tool;
+      event.lengthOffset = null;
     }
     if (event.type === 'dwell') event.operatorRequired = false;
   }
