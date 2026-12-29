@@ -3,6 +3,9 @@ import { createManufacturingSession } from './session-bridge.js';
 import { CncMachineSimulator } from './cnc-simulator.js';
 import { downloadText } from './postprocessors.js';
 import { generateFacingProgram } from './basic-cam.js';
+import { enrichProgramEvents, describeProgramEvent, listOperatorEvents } from './program-control.js';
+import { WebSerialMonitor } from './webserial-monitor.js';
+import { calculateHobSynchronization } from './gear-hobbing.js';
 
 const $ = id => document.getElementById(id);
 const session = createManufacturingSession({ role: 'cnc-simulator' });
@@ -10,8 +13,14 @@ const canvas = $('cnc-canvas');
 let parsedProgram = null;
 let currentPart = null;
 let currentSource = 'demo';
+let operatorEvents = [];
+let eventCursor = 0;
+let pendingCheckpoint = null;
+let optionalStopsEnabled = true;
 
+const serialMonitor = new WebSerialMonitor(handleSerialEvent);
 const simulator = new CncMachineSimulator(canvas, {
+  beforeSegment: (segment, index) => checkpointBeforeSegment(segment, index),
   onProgress: progress => updateProgress(progress)
 });
 
@@ -122,8 +131,12 @@ function updatePartPanel(selection) {
   if (box) box.dataset.present = 'true';
 }
 function analyseProgram(source, { load = true } = {}) {
-  const result = parseGCode(source, { limits: machineLimits() });
+  const result = enrichProgramEvents(source, parseGCode(source, { limits: machineLimits() }));
   parsedProgram = result;
+  operatorEvents = listOperatorEvents(result.events);
+  eventCursor = 0;
+  pendingCheckpoint = null;
+  renderProgramEvents();
   if (load) simulator.setProgram(result);
   setText('program-moves', result.moveCount.toLocaleString());
   setText('program-cuts', result.cuttingMoveCount.toLocaleString());
@@ -137,6 +150,83 @@ function analyseProgram(source, { load = true } = {}) {
   if (result.errors.length) setStatus(`${result.errors.length} travel violation(s) — inspect before simulation`, 'error');
   else setStatus('Program parsed — simulation ready', 'ready');
   return result;
+}
+function renderProgramEvents() {
+  const host = $('operator-event-list');
+  if (!host) return;
+  if (!operatorEvents.length) {
+    host.innerHTML = '<div class="diagnostic ok">No manual tool changes or operator stops in this program.</div>';
+    return;
+  }
+  host.innerHTML = operatorEvents.map((event, index) => {
+    const info = describeProgramEvent(event);
+    return `<div class="operator-event" data-event-index="${index}">
+      <div><strong>${escapeHtml(info.title)}</strong><small>Line ${event.line} · Move ${event.segmentIndex}</small></div>
+      <p>${escapeHtml(info.detail)}</p>
+      <span class="event-state" id="operator-event-state-${index}">Pending</span>
+    </div>`;
+  }).join('');
+}
+function checkpointBeforeSegment(segment, index) {
+  if (pendingCheckpoint) return true;
+  while (eventCursor < operatorEvents.length && operatorEvents[eventCursor].segmentIndex <= index) {
+    const event = operatorEvents[eventCursor];
+    if (event.type === 'optional-stop' && !optionalStopsEnabled) {
+      eventCursor += 1;
+      continue;
+    }
+    pendingCheckpoint = { event, eventIndex: eventCursor, moveIndex: index };
+    simulator.pause();
+    showOperatorCheckpoint(event, eventCursor);
+    return true;
+  }
+  return false;
+}
+function showOperatorCheckpoint(event, index) {
+  const info = describeProgramEvent(event);
+  const panel = $('operator-checkpoint');
+  if (!panel) {
+    setStatus(info.title, 'warning');
+    return;
+  }
+  setText('operator-checkpoint-title', info.title);
+  setText('operator-checkpoint-detail', info.detail);
+  const list = $('operator-checkpoint-instructions');
+  if (list) list.innerHTML = info.instructions.map(item => `<li>${escapeHtml(item)}</li>`).join('');
+  panel.hidden = false;
+  setStatus(`Operator action required: ${info.title}`, 'warning');
+}
+function acknowledgeCheckpoint() {
+  if (!pendingCheckpoint) return;
+  const { event, eventIndex } = pendingCheckpoint;
+  const state = $('operator-event-state-' + eventIndex);
+  if (state) state.textContent = 'Acknowledged';
+  pendingCheckpoint = null;
+  eventCursor = eventIndex + 1;
+  if ($('operator-checkpoint')) $('operator-checkpoint').hidden = true;
+  setStatus('Operator checkpoint acknowledged. Resume the virtual cycle when ready.', 'ready');
+  simulator.play();
+}
+function handleSerialEvent(event) {
+  if (event.type === 'telemetry') {
+    const p = event.workPosition || event.machinePosition;
+    if (p) {
+      setText('serial-position', `X ${p.x.toFixed(3)} · Y ${p.y.toFixed(3)} · Z ${p.z.toFixed(3)} · A ${(p.a || 0).toFixed(3)}`);
+      if ($('serial-mirror')?.checked) {
+        simulator.position = { x: p.x, y: p.y, z: p.z, a: p.a || 0 };
+        simulator.render();
+      }
+    }
+    setText('serial-state', event.state);
+    setText('serial-feed', event.feedRate == null ? '—' : String(event.feedRate));
+    setText('serial-rpm', event.spindleRpm == null ? '—' : String(event.spindleRpm));
+  } else if (event.type === 'connected') {
+    setText('serial-connection-status', `Connected · ${event.baudRate} baud · read-only monitor`);
+  } else if (event.type === 'disconnected') {
+    setText('serial-connection-status', 'Disconnected');
+  } else if (event.type === 'error' || event.type === 'alarm') {
+    setText('serial-connection-status', event.message || event.type);
+  }
 }
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -178,6 +268,30 @@ $('gcode-program').value = DEMO_GCODE;
 updateConfig();
 analyseProgram(DEMO_GCODE);
 
+$('btn-operator-acknowledge')?.addEventListener('click', acknowledgeCheckpoint);
+$('optional-stops-enabled')?.addEventListener('change', event => { optionalStopsEnabled = event.target.checked; });
+$('btn-serial-connect')?.addEventListener('click', async () => {
+  try {
+    const baud = number('serial-baud', 115200);
+    await serialMonitor.connect(baud);
+  } catch (error) {
+    setText('serial-connection-status', error.message || String(error));
+  }
+});
+$('btn-serial-disconnect')?.addEventListener('click', () => serialMonitor.disconnect());
+$('btn-hob-calculate')?.addEventListener('click', () => {
+  try {
+    const result = calculateHobSynchronization({
+      gearTeeth: number('hob-teeth', 40),
+      hobStarts: number('hob-starts', 1),
+      hobRpm: number('hob-rpm', 1000),
+      rotaryDirection: $('hob-direction')?.value
+    });
+    setText('hob-result', `${result.formula} · workpiece ${result.signedWorkpieceRpm.toFixed(4)} RPM`);
+    const warnings = $('hob-warnings');
+    if (warnings) warnings.innerHTML = result.warnings.map(item => `<div class="diagnostic warning">${escapeHtml(item)}</div>`).join('');
+  } catch (error) { setText('hob-result', error.message || String(error)); }
+});
 $('btn-machine-apply')?.addEventListener('click', updateConfig);
 $('btn-view-reset')?.addEventListener('click', () => simulator.webgl?.resetCamera());
 $('btn-stock-from-cad')?.addEventListener('click', applyPartEnvelope);
@@ -267,5 +381,6 @@ session.send('workspace:ready', { workspace: 'cnc-simulator' });
 
 window.addEventListener('beforeunload', () => {
   simulator.dispose();
+  serialMonitor.disconnect();
   session.close();
 });
