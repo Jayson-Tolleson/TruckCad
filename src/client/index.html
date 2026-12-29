@@ -690,6 +690,7 @@
     import { UploadPanel } from './js/upload_panel.js';
     import { saveOrExportModel } from './js/file_io.js';
     import { TruckCADUI } from './js/truckcad_ui.js';
+    import { installManufacturingWorkspaces } from './js/manufacturing_toolbar.js';
 
     const container = document.getElementById('viewport-container');
     const wsBadge = document.getElementById('ws-badge');
@@ -934,6 +935,49 @@
     let selectedPartIds = new Set(['part_001']);
     let isSelected = false;
     let hasSelection = false;
+
+    // Share selected CAD part metadata with CNC/LinuxCNC tabs. Geometry remains
+    // authoritative in this CAD document; only identity and a size envelope cross tabs.
+    const manufacturingWorkspaces = installManufacturingWorkspaces({
+      getSnapshot: () => {
+        const ids = Array.from(selectedPartIds || []);
+        if (!ids.length && activePartId) ids.push(activePartId);
+        const selected = ids.map(id => {
+          const part = currentDocument?.parts?.[id];
+          if (!part) return null;
+          const scale = Array.isArray(part.scale) ? part.scale : [1, 1, 1];
+          const dimensions = Array.isArray(part.dimensions_mm)
+            ? part.dimensions_mm.slice(0, 3).map((value, index) => {
+                const factor = Number(scale[index]);
+                const multiplier = Number.isFinite(factor) ? factor : 1;
+                return Math.abs(Number(value) * multiplier);
+              })
+            : null;
+          const documentBounds = part.bounding_box || part.bounds || null;
+          const bounds = documentBounds || (dimensions && dimensions.length === 3
+            ? { min: [0, 0, 0], max: dimensions }
+            : null);
+          return {
+            id,
+            name: part.name || part.label || 'Selected CAD part',
+            material: part.material || part.engineering_material || part.params?.material || null,
+            position: part.position_mm || part.position || [0, 0, 0],
+            rotation: part.rotation_deg || part.rotation || [0, 0, 0],
+            bounding_box: bounds,
+            bounding_box_source: documentBounds ? 'document' : (bounds ? 'dimension-envelope' : null),
+            dimensions_mm: dimensions,
+            source_format: part.source_format || part.format || null,
+          };
+        }).filter(Boolean);
+        return {
+          projectId: currentDocument?.project_id || currentDocument?.id || null,
+          projectName: currentDocument?.name || currentDocument?.title || 'GeoParametric3D Document',
+          canonicalUnit: 'mm',
+          objectCount: Object.keys(currentDocument?.parts || {}).length,
+          selected,
+        };
+      },
+    });
     let isHovered = false;
     let hoveredPartId = null;
     let currentSelFilter = 'PART';
@@ -2187,7 +2231,12 @@
     }
 
     window.addEventListener('gp3d:place-component-proxy', (event) => handleCatalogPlacement(event, true));
-    window.addEventListener('gp3d:insert-component-cad', (event) => handleCatalogPlacement(event, false));
+    window.addEventListener('gp3d:insert-component-cad', (event) => {
+      const detail = event?.detail || {};
+      detail._handled = false;
+      detail.error = 'Real CAD insertion must use the server-side CAD importer; proxy geometry is never substituted.';
+      event.preventDefault();
+    });
 
     let activeGhostDrop = null;
 

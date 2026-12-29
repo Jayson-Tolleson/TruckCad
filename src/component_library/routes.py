@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from .proxy_step_generator import generate_proxy_step
 from quart import Blueprint, jsonify, request
 from .digikey_adapter import get_digikey_adapter_status, search_digikey
 from .grainger_adapter import get_grainger_adapter_status, search_grainger
-from .mcmaster_adapter import get_mcmaster_adapter_status, search_mcmaster
+from .mcmaster_adapter import (
+    McMasterAPIError, download_mcmaster_step, get_mcmaster_adapter_status, search_mcmaster,
+)
 from .mouser_adapter import get_mouser_adapter_status, search_mouser
+from .lcsc_adapter import get_lcsc_adapter_status, search_lcsc
 from .repository import CATEGORIES, SUPPLIERS, get_repository
 
 bp = Blueprint("component_library", __name__, url_prefix="/api/component-library")
@@ -23,24 +27,27 @@ async def status():
     ms = get_mouser_adapter_status()
     mc = get_mcmaster_adapter_status()
     gr = get_grainger_adapter_status()
+    lc = get_lcsc_adapter_status()
     live_enabled = bool(
         dk["provider_status"].get("digikey_enabled")
         or ms["provider_status"].get("mouser_enabled")
-        or mc["provider_status"].get("mcmaster_enabled")
+        or mc["provider_status"].get("api_ready")
         or gr["provider_status"].get("grainger_enabled")
+        or lc["provider_status"].get("api_ready")
     )
     return jsonify({
         "status": "success",
         "categories": CATEGORIES,
         "suppliers": repo.provider_status(),
-        "adapters": {"digikey": dk, "mouser": ms, "mcmaster": mc, "grainger": gr},
+        "adapters": {"digikey": dk, "mouser": ms, "mcmaster": mc, "grainger": gr, "lcsc": lc},
         "digikey_adapter": dk,
         "mouser_adapter": ms,
         "mcmaster_adapter": mc,
         "grainger_adapter": gr,
+        "lcsc_adapter": lc,
         "capabilities": {
             "local_search": True, "asset_provenance": True, "local_acquisition": True,
-            "live_supplier_search": live_enabled, "remote_asset_download": False,
+            "live_supplier_search": live_enabled, "remote_asset_download": bool(mc["provider_status"].get("remote_cad_download")),
             "cad_preview": "asset-reference",
         },
     })
@@ -74,9 +81,13 @@ async def search():
             ("Mouser", search_mouser, "mouser_part_number"),
             ("McMaster-Carr", search_mcmaster, "mcmaster_part_number"),
             ("Grainger", search_grainger, "grainger_item_number"),
+            ("LCSC", search_lcsc, "lcsc_part_number"),
         ):
             if supplier in ("All suppliers", sup_name):
-                rows, err = fn(q_clean, limit=min(limit, 25))
+                if sup_name in {"McMaster-Carr", "LCSC"}:
+                    rows, err = await asyncio.to_thread(fn, q_clean, limit=min(limit, 25))
+                else:
+                    rows, err = fn(q_clean, limit=min(limit, 25))
                 _merge(rows, part_key)
                 if err:
                     warnings.append({"supplier": sup_name, "error": err})
@@ -106,6 +117,95 @@ async def add_asset(component_id):
     data = await request.get_json(silent=True) or {}
     asset = get_repository().add_asset(component_id, data)
     return jsonify({"status": "success", "asset": asset}), 201
+
+
+
+@bp.post("/assets/<asset_id>/import")
+async def import_registered_cad_asset(asset_id: str):
+    """Import an approved local STEP asset through the authoritative OCCT path."""
+    import os
+    from pathlib import Path
+
+    asset = get_repository().get_asset(asset_id)
+    if not asset:
+        return _error("Registered CAD asset not found", 404)
+    if str(asset.get("asset_type", "")).lower() not in {"step"}:
+        return _error("Only native STEP assets can be imported through this action", 415)
+
+    license_status = str(asset.get("license_status") or "unknown").strip().lower().replace(" ", "_")
+    verification_status = str(asset.get("verification_status") or "unverified").strip().lower().replace(" ", "_")
+    permitted_licenses = {"licensed", "authorized", "permission_granted", "public_domain", "owned", "internal_use_authorized"}
+    verified_states = {"verified", "supplier_verified", "manufacturer_verified", "user_owned_verified"}
+    if license_status not in permitted_licenses or verification_status not in verified_states:
+        return _error("CAD asset is not explicitly licensed and verified for import", 403)
+
+    raw_path = str(asset.get("local_path") or "").strip()
+    if not raw_path:
+        return _error("CAD asset has no local file. A supplier-specific downloader is required; URL fetching is not enabled here.", 409)
+
+    project_root = Path(__file__).resolve().parents[2]
+    configured_roots = [p.strip() for p in os.getenv("GP3D_CAD_ASSET_ROOTS", "").split(os.pathsep) if p.strip()]
+    default_roots = [
+        project_root / "instance" / "component_library" / "assets",
+        project_root / "library",
+        project_root / "deliverables",
+    ]
+    roots = [Path(p).expanduser().resolve() for p in configured_roots] if configured_roots else [p.resolve() for p in default_roots]
+    candidate = Path(raw_path).expanduser()
+    if not candidate.is_absolute():
+        return _error("CAD asset local_path must be an absolute server path", 400)
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return _error("Registered CAD file is missing or cannot be resolved", 404)
+    if not resolved.is_file() or not any(resolved.is_relative_to(root) for root in roots):
+        return _error("Registered CAD file is outside the configured CAD asset roots", 403)
+    if resolved.suffix.lower() not in {".step", ".stp"}:
+        return _error("Only STEP files are supported by this native B-rep insertion path", 415)
+    if resolved.stat().st_size > 150 * 1024 * 1024:
+        return _error("CAD file exceeds the 150 MiB import limit", 413)
+
+    from src.server.app import _ingest_file_bytes
+    content = await asyncio.to_thread(resolved.read_bytes)
+    if b"ISO-10303-21" not in content[:4096]:
+        return _error("Registered file does not have a valid STEP header", 422)
+    filename = f"{asset.get('component_name') or 'Component'}_{resolved.name}"
+    return await _ingest_file_bytes(
+        content, filename, upload_mode="import", mesh_quality="threaded",
+        source_metadata={
+            "asset_id": asset_id, "supplier": asset.get("source_provider"),
+            "part_number": asset.get("source_part_number") or asset.get("manufacturer_part_number"),
+            "license_status": license_status, "verification_status": verification_status,
+        },
+    )
+
+
+@bp.post("/mcmaster/<part_number>/step")
+async def insert_mcmaster_step(part_number: str):
+    """Resolve one current API STEP option and import it via the authoritative OCCT path."""
+    body = await request.get_json(silent=True) or {}
+    option_id = str(body.get("option_id") or "")
+    try:
+        content, filename, option_label = await asyncio.to_thread(
+            download_mcmaster_step, part_number, option_id
+        )
+    except McMasterAPIError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), exc.status
+
+    # Lazy import avoids a module-initialization cycle: app.py registers this
+    # blueprint before constructing the authoritative CADDocument. At request
+    # time, the application module is fully initialized.
+    from src.server.app import _ingest_file_bytes
+    result = await _ingest_file_bytes(
+        content, filename, upload_mode="import",
+        mesh_quality="threaded",
+        source_metadata={
+            "supplier": "McMaster-Carr",
+            "part_number": part_number,
+            "cad_option": option_label,
+        },
+    )
+    return result
 
 
 def register_component_library_routes(app):
@@ -186,6 +286,7 @@ async def api_component_library_easyeda(component_id: str):
 @bp.post("/components/<component_id>/proxy-step")
 async def generate_component_proxy_step(component_id: str):
     body = await request.get_json(silent=True) or {}
+    repo = get_repository()
     item = repo.get_component(component_id)
     if not item:
         return jsonify({"error": "Component not found"}), 404

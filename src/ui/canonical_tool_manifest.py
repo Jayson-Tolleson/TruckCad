@@ -1147,9 +1147,21 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         ]
     },
     {
+        "id": "btn-cnc-simulator",
+        "label": "CNC Simulator",
+        "category": "CNC",
+        "tooltip": "Open the configurable 3-axis virtual CNC machine in a separate tab",
+        "icon": "factory",
+        "hotkey": None,
+        "command": "CNC_SIMULATOR",
+        "row": 3,
+        "legacy_ids": [],
+        "schema": []
+    },
+    {
         "id": "btn-cnc-linuxcnc",
         "label": "LinuxCNC",
-        "category": "Metrology & CNC",
+        "category": "CNC",
         "tooltip": "LinuxCNC G-code post-processor",
         "icon": "cpu",
         "hotkey": None,

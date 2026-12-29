@@ -177,6 +177,20 @@ export class ToolbarUI {
         `;
 
         btn.addEventListener('click', () => {
+          const manufacturingWorkspace = {
+            CNC_SIMULATOR: 'cnc',
+            CNC_LINUXCNC: 'linuxcnc',
+          }[tool.command];
+          if (manufacturingWorkspace) {
+            this.highlightButton(btn, 'instant');
+            const session = window.GP3DManufacturingBridge?.session
+              || localStorage.getItem('cascadecad-active-uuid')
+              || 'active';
+            const workspaceUrl = new URL(`/cad/workspaces/${manufacturingWorkspace}`, window.location.origin);
+            workspaceUrl.searchParams.set('session', String(session));
+            window.open(workspaceUrl.toString(), '_blank', 'noopener,noreferrer');
+            return;
+          }
           this.highlightButton(btn, behavior);
           if (behavior === 'action_pane') {
             this.onOpenActionPane(tool);

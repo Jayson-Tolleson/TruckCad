@@ -14,8 +14,8 @@ from urllib.parse import urlparse
 SUPPLIERS = {
     "mouser": {"label": "Mouser", "env": ("MOUSER_API_KEY",), "adapter": "mouser"},
     "digikey": {"label": "DigiKey", "env": ("DIGIKEY_CLIENT_ID", "DIGIKEY_CLIENT_SECRET"), "adapter": "digikey"},
-    "lcsc": {"label": "LCSC / EasyEDA", "env": (), "adapter": "lcsc"},
-    "mcmaster": {"label": "McMaster-Carr", "env": (), "adapter": "mcmaster"},
+    "lcsc": {"label": "LCSC", "env": ("LCSC_API_KEY", "LCSC_API_SECRET"), "adapter": "lcsc"},
+    "mcmaster": {"label": "McMaster-Carr", "env": ("MCMASTER_API_USERNAME", "MCMASTER_API_PASSWORD", "MCMASTER_PFX_PATH", "MCMASTER_PFX_PASSWORD", "MCMASTER_API_INTERNAL_USE_AUTHORIZED", "MCMASTER_API_PRODUCT_INTEGRATION_AUTHORIZED", "MCMASTER_CAD_DISPLAY_AUTHORIZED"), "adapter": "mcmaster"},
     "grainger": {"label": "Grainger", "env": (), "adapter": "grainger"},
     "misumi": {"label": "MISUMI", "env": (), "adapter": "misumi"},
     "traceparts": {"label": "TraceParts", "env": (), "adapter": "traceparts"},
@@ -97,14 +97,30 @@ class ComponentRepository:
         rows = []
         for key, spec in SUPPLIERS.items():
             required = spec["env"]
-            configured = bool(required) and all(os.environ.get(k) for k in required)
+            if key == "mcmaster":
+                # Share the adapter's fail-closed authorization state with the UI.
+                from .mcmaster_adapter import get_mcmaster_adapter_status
+                mc = get_mcmaster_adapter_status()
+                configured = bool(mc["provider_status"].get("api_ready"))
+                status = str(mc.get("state") or "not_configured")
+                note = str(mc.get("detail") or "McMaster API is not enabled.")
+            elif key == "lcsc":
+                from .lcsc_adapter import get_lcsc_adapter_status
+                lc = get_lcsc_adapter_status()
+                configured = bool(lc["provider_status"].get("api_ready"))
+                status = str(lc.get("state") or "credentials_pending")
+                note = str(lc.get("detail") or "LCSC API is not enabled.")
+            else:
+                configured = bool(required) and all(os.environ.get(k) for k in required)
+                status = "credentials_configured_adapter_pending" if configured else "not_configured"
+                note = "Adapter is not enabled in this build; credentials alone do not establish a live connection." if configured else "Connect through an approved supplier API integration to enable live catalog access."
             rows.append({
                 "id": key,
                 "name": spec["label"],
                 "configured": configured,
-                "status": "credentials_configured_adapter_pending" if configured else "not_configured",
+                "status": status,
                 "capabilities": ["catalog_search", "product_images", "datasheets", "cad_assets", "offers"],
-                "note": "Adapter is not enabled in this build; credentials alone do not establish a live connection." if configured else "Connect through an approved supplier API integration to enable live catalog access.",
+                "note": note,
             })
         rows.insert(0, {"id": "local", "name": "Local component library", "configured": True, "status": "ready", "capabilities": ["catalog_search", "asset_provenance", "acquisition"]})
         return rows
@@ -205,6 +221,22 @@ class ComponentRepository:
             record = json.loads(row["record_json"])
             record["assets"] = [self._asset_dict(a) for a in db.execute("SELECT * FROM assets WHERE component_id=? ORDER BY retrieved_at", (component_id,)).fetchall()]
             return record
+
+    def get_asset(self, asset_id: str) -> dict[str, Any] | None:
+        """Return one registered CAD asset with its owning component metadata."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT a.*, c.name AS component_name, c.manufacturer, c.manufacturer_part_number "
+                "FROM assets a JOIN components c ON c.component_id=a.component_id WHERE a.asset_id=?",
+                (str(asset_id),),
+            ).fetchone()
+            if not row:
+                return None
+            asset = self._asset_dict(row)
+            asset["component_name"] = row["component_name"]
+            asset["manufacturer"] = row["manufacturer"]
+            asset["manufacturer_part_number"] = row["manufacturer_part_number"]
+            return asset
 
     @staticmethod
     def _asset_dict(row):

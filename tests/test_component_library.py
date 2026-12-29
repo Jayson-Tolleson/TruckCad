@@ -50,6 +50,22 @@ class ComponentLibraryRepositoryTests(unittest.TestCase):
         self.assertEqual(detail["assets"][0]["asset_id"], asset["asset_id"])
         self.assertEqual(detail["assets"][0]["source_provider"], "manufacturer")
 
+    def test_get_asset_returns_provenance_and_component_identity(self):
+        record = self.repo.create_component({
+            "name": "Threaded test fitting", "manufacturer": "Example",
+            "manufacturer_part_number": "FIT-123", "category": "fasteners",
+        })
+        asset = self.repo.add_asset(record["component_id"], {
+            "asset_type": "step", "source_provider": "manufacturer",
+            "source_part_number": "FIT-123", "license_status": "authorized",
+            "verification_status": "manufacturer_verified",
+            "local_path": "/srv/gp3d-assets/FIT-123.step",
+        })
+        loaded = self.repo.get_asset(asset["asset_id"])
+        self.assertEqual(loaded["asset_type"], "step")
+        self.assertEqual(loaded["component_name"], "Threaded test fitting")
+        self.assertEqual(loaded["manufacturer_part_number"], "FIT-123")
+
     def test_rejects_non_https_asset_url(self):
         record = self.repo.create_component({"name": "Connector", "category": "connectors"})
         with self.assertRaises(ValueError):

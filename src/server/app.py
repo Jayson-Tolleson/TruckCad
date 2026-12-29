@@ -63,6 +63,9 @@ app = Quart(
 from src.catalog_routes import catalog_bp
 app.register_blueprint(catalog_bp)
 
+from src.server.manufacturing_routes import manufacturing_bp
+app.register_blueprint(manufacturing_bp)
+
 # Large CAD/mesh uploads: 750 MiB file plus multipart overhead.
 app.config["MAX_CONTENT_LENGTH"] = 800 * 1024 * 1024
 app.config["MAX_FORM_MEMORY_SIZE"] = 2 * 1024 * 1024
@@ -2940,7 +2943,7 @@ UPLOAD_TMP_DIR = os.path.join("/tmp", "gp3d_chunk_uploads")
 os.makedirs(UPLOAD_TMP_DIR, exist_ok=True)
 
 
-async def _ingest_file_bytes(content: bytes, filename: str, upload_mode: str = "import", job_id: str = ""):
+async def _ingest_file_bytes(content: bytes, filename: str, upload_mode: str = "import", job_id: str = "", mesh_quality: str = "standard", source_metadata: dict | None = None):
     """Runs CAD/mesh import off the asyncio event loop so WS & UI stay responsive."""
     ext = os.path.splitext(filename)[1].lower()
     importer = get_importer_for_extension(ext)
@@ -2948,7 +2951,7 @@ async def _ingest_file_bytes(content: bytes, filename: str, upload_mode: str = "
         _set_job_progress(job_id, "Starting importer", f"{filename} ({len(content)/1048576:.1f} MB)", 3)
         def _pcb(stage, detail="", pct=0):
             _set_job_progress(job_id, stage, detail, pct)
-        result = await asyncio.to_thread(importer.import_bytes, content, filename=filename, progress_cb=_pcb)
+        result = await asyncio.to_thread(importer.import_bytes, content, filename=filename, progress_cb=_pcb, mesh_quality=mesh_quality)
     except Exception as exc:
         _set_job_progress(job_id, "Import failed", str(exc), 0, done=True, error=str(exc))
         app.logger.warning(f"Import failed for {filename}: {exc}")
@@ -2995,6 +2998,9 @@ async def _ingest_file_bytes(content: bytes, filename: str, upload_mode: str = "
             "source_format": ext,
             "bbox_min": list(result.bbox_min),
             "bbox_max": list(result.bbox_max),
+            "mesh_quality": str(mesh_quality or "standard"),
+            "native_brep_retained": bool((result.metadata or {}).get("occ_shape") is not None),
+            "source_metadata": source_metadata if isinstance(source_metadata, dict) else {},
         },
         position_mm=[0.0, 0.0, 0.0],
     )
@@ -3018,6 +3024,9 @@ async def _ingest_file_bytes(content: bytes, filename: str, upload_mode: str = "
         "index_count": len(indices),
         "volume_cm3": result.volume_cm3,
         "surface_area_cm2": result.surface_area_cm2,
+        "mesh_quality": str(mesh_quality or "standard"),
+        "native_brep_retained": bool(occ_shape is not None),
+        "source_metadata": source_metadata if isinstance(source_metadata, dict) else {},
         "document": cad_document.to_dict(),
         "parts_geometry": cad_document.get_parts_geometry_manifest(),
     })

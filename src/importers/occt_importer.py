@@ -802,7 +802,18 @@ class OCCTImporter(BaseImporter):
         occ["bnd_add"](shape, bbox)
         xmin, ymin, zmin, xmax, ymax, zmax = _get_bbox_limits(bbox)
         diag = math.sqrt((xmax - xmin) ** 2 + (ymax - ymin) ** 2 + (zmax - zmin) ** 2)
-        lin_def, ang_def = self.compute_adaptive_deflection(diag)
+        quality = str(kwargs.get("mesh_quality") or "standard").strip().lower()
+        if quality in {"threaded", "feature", "high_detail"}:
+            # Fine display tessellation for helical threads, knurls and small
+            # edge breaks.  This changes only the viewport mesh; `shape` is
+            # retained as the native TopoDS_Shape for exact STEP export.
+            lin_def = max(0.0025, min(0.02, diag / 2000.0 if diag > 0 else 0.01))
+            ang_def = 0.12
+        elif quality in {"fine", "high"}:
+            lin_def = max(0.01, min(0.05, diag / 1000.0 if diag > 0 else 0.02))
+            ang_def = 0.20
+        else:
+            lin_def, ang_def = self.compute_adaptive_deflection(diag)
 
         # Volumetric and surface area computation
         volume_cm3 = 0.0
@@ -961,7 +972,7 @@ class OCCTImporter(BaseImporter):
             surface_area_cm2=surface_area_cm2,
             planar_loops=planar_loops,
             face_groups=face_groups,
-            metadata={"importer": backend_name, "source": filename, "deflection_mm": lin_def, "occ_shape": shape},
+            metadata={"importer": backend_name, "source": filename, "deflection_mm": lin_def, "angular_deflection_rad": ang_def, "mesh_quality": quality, "native_brep_retained": True, "occ_shape": shape},
         )
 
     @staticmethod

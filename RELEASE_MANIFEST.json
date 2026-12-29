@@ -1,17 +1,26 @@
 {
-  "product": "GeoParametric3D + TruckCAD vNext",
-  "version": "vNext-2026.12.28.1",
-  "release_type": "production-candidate",
-  "built_utc": "2026-12-28T22:53:14.742456+00:00",
-  "source_baseline_archive": "GeoParametric3D-clean.zip",
-  "source_baseline_sha256": "b5763589d45a6834d2ffd550fe68e51d89037a2ef8860b1fd5f4fde8817687d8",
-  "source_note": "Phase 10 full source archive; all baseline paths preserved; see docs/PRODUCTION_TEST_REPORT.md",
-  "file_count": 181,
+  "product": "GeoParametric3D + TruckCAD",
+  "version": "vNext-2026.12.29.1",
+  "release_type": "engineering-rebuild",
+  "built_utc": "2026-12-29T20:07:32.585750+00:00",
+  "source_baseline_archive": "GeoParametric3D_Release_20261229_194441.zip",
+  "source_note": "Source rebuild from the uploaded limited release archive. Not deployed and not pushed to GitHub.",
+  "validation": {
+    "python_compile": "passed",
+    "javascript_syntax": "passed",
+    "pytest": "91 passed, 8 subtests passed"
+  },
+  "file_count": 199,
   "files": [
     {
+      "path": ".env.mcmaster.example",
+      "size_bytes": 346,
+      "sha256": "55f66c9eed428dbcc6a3c8a9b435eedf0aee99120662109c2655f963e41883f2"
+    },
+    {
       "path": ".gitignore",
-      "size_bytes": 655,
-      "sha256": "688337961a20c46d1ea36b776af0ec568351b2ea9141797e0ae5fd9a0e824ca7"
+      "size_bytes": 678,
+      "sha256": "2c743d7f4b4fd4b275c4bf739cd55220d45e9c340309df3e59016c6dd619b5ac"
     },
     {
       "path": "BASELINE_SOURCE.txt",
@@ -79,9 +88,14 @@
       "sha256": "40532c5648756db488ef57604dc8163760c6b8f2811a8393aef1db7f6c25e871"
     },
     {
+      "path": "REBUILD_CHANGELOG.md",
+      "size_bytes": 2467,
+      "sha256": "9c2c7f654b74e80207d1e6f32db2dfe371dc22db9d2aa40dc9ad0d62acb76cc8"
+    },
+    {
       "path": "VERSION",
       "size_bytes": 19,
-      "sha256": "2675ba3b581d2be1ef9c1aedbb790c271f2b5db97a84d34d73d2887c3d8afb3d"
+      "sha256": "176308e4ba263f94857a15e3dfdac4c9c4e9a53efa2d0d90e0e345e68c97069a"
     },
     {
       "path": "data/electrical/catalog.json",
@@ -154,6 +168,11 @@
       "sha256": "f6266acf712f005a6e5ce268df84c065bfc47d19a606687b578d95c547eb5545"
     },
     {
+      "path": "docs/GUI_UNIFICATION_PHASE_11_MARQUEE_SELECTION_AND_FEATURE_CLIPBOARD.md",
+      "size_bytes": 4757,
+      "sha256": "29a143f004f0ba4f5919eda80acb8e3b9e3a4f5f7e6cbb502749027f793e5779"
+    },
+    {
       "path": "docs/GUI_UNIFICATION_PHASE_2.md",
       "size_bytes": 5084,
       "sha256": "881c7300af3f2eced2a9a7f994defca9740b9b9127b55654a12f0af01e97a5d4"
@@ -197,6 +216,11 @@
       "path": "docs/GUI_UNIFICATION_PHASE_9_SKETCH_TWO_STAGE_COMMIT_SUPERSEDED.md",
       "size_bytes": 2307,
       "sha256": "490e5eca5fc928fc859bde02f89ee5f51ab79734434ec40ff9943945eaf709fd"
+    },
+    {
+      "path": "docs/MCMASTER_STEP_IMPORT.md",
+      "size_bytes": 4315,
+      "sha256": "14218955b916fb16e90fbf12a44482f69251706b8b48693822951a9fd35f12cb"
     },
     {
       "path": "docs/PATCH_TRUCKCAD_V1.md",
@@ -244,6 +268,11 @@
       "sha256": "f50149851e5a553a84eae0924d08e1995e1ff78cbc3f39b037d4271c48a0bc64"
     },
     {
+      "path": "docs/SUPPLIER_CAD_REBUILD.md",
+      "size_bytes": 4895,
+      "sha256": "439814a1e701a328072d4e160d8e4c786d36f190a386f162c265032a260acfe4"
+    },
+    {
       "path": "docs/TRUCKCAD_V1_1_CHANGELOG.md",
       "size_bytes": 806,
       "sha256": "255abf9051675a95a9a07512d06c5ae08ec929e19bbe9b80aeef8e5483a6fc18"
@@ -259,9 +288,9 @@
       "sha256": "c6d9456684ad6cecf1f3f33d9e0eab4b6a28e1f3eb16f0d5a886cf42115a44c2"
     },
     {
-      "path": "projects/TruckCAD_GM_4x4_Starter.truckcad",
-      "size_bytes": 2067036,
-      "sha256": "8f4a75603cb6354ea2fc6f46e09f01a89cc1a3cb9182c23115d461f65de181a7"
+      "path": "library/easyeda/digikey_P5555-ND.json",
+      "size_bytes": 248,
+      "sha256": "156eb23d8830ff3ae892ff60f1ec69fe794e9930512c4d7dc1fab10cf3f9eb4d"
     },
     {
       "path": "reports/reference_drivetrain_inspection.json",
@@ -344,9 +373,14 @@
       "sha256": "b79c2b890157c2f1a3b0dfc5bcde4b0a28fc3c8e8f69653f024903e878159ed5"
     },
     {
+      "path": "scripts/test_marquee_selection.mjs",
+      "size_bytes": 4552,
+      "sha256": "003d04698e2905796f2a51a86aab0137c9617c8130354cf13ce12fe58ef6fa6a"
+    },
+    {
       "path": "scripts/test_requested_ui_polish.mjs",
-      "size_bytes": 3592,
-      "sha256": "0f3ffa687c6ad496bb9d33f5e63b43fe493a2c1c541620cfc6204ef59ff17b2e"
+      "size_bytes": 3625,
+      "sha256": "9c66af0ab26569316a136445e0b2585c6e005a0f0bf546e19b35b47fe9bb7ef1"
     },
     {
       "path": "scripts/test_selection_manager_marquee.mjs",
@@ -384,9 +418,19 @@
       "sha256": "90bb0a30a884e5078c64f640b1138c3d8bc4113e0deee193e3b7c4a2d18726f3"
     },
     {
+      "path": "src/catalog_routes.py",
+      "size_bytes": 900,
+      "sha256": "1a7025c722c3686c3f93597dca8c72d315b90d24c532557c81596c53df5b9c82"
+    },
+    {
+      "path": "src/catalog_service.py",
+      "size_bytes": 2870,
+      "sha256": "8e3623d45226f8f6f1069c3a77cccfca30323555647d0e77fdc8e17a9863ec47"
+    },
+    {
       "path": "src/client/index.html",
-      "size_bytes": 275485,
-      "sha256": "517184a4ad5b18f6e0968de65c6fb40a47df83405359e70155c891984a8ba9c7"
+      "size_bytes": 296263,
+      "sha256": "b2a8e36b10ccdf2b774a5aeeb3e36dacf171266f161071957d35abf95f1fce66"
     },
     {
       "path": "src/client/js/action_pane_ui.js",
@@ -410,8 +454,8 @@
     },
     {
       "path": "src/client/js/component_library_ui.js",
-      "size_bytes": 19155,
-      "sha256": "d67b2ab2427789865b4ed7fbe194e720282f8bd2c423e22cf1b0e2e90e603d31"
+      "size_bytes": 45738,
+      "sha256": "c6f7a4ea81d44de503994dd6dfc953de1d4d5200f670698692fc8b6a9a2b812c"
     },
     {
       "path": "src/client/js/contextual_pane_host.js",
@@ -420,8 +464,8 @@
     },
     {
       "path": "src/client/js/electrical_workbench.js",
-      "size_bytes": 31181,
-      "sha256": "7a46ffe9a2bb2893ee6e45fe8dbcd9b9b99d1fd415c0f56bb8c306da5b2f3393"
+      "size_bytes": 31267,
+      "sha256": "9d87c96982041a2fde5b073ae68be060e3f7c487344cc8144a65daa0ac29799f"
     },
     {
       "path": "src/client/js/file_io.js",
@@ -435,8 +479,8 @@
     },
     {
       "path": "src/client/js/input_controller.js",
-      "size_bytes": 42307,
-      "sha256": "14f72cc75d3e715fe6348f0927ac91ce4ae53c1673f2cc08313b78e858a74ddb"
+      "size_bytes": 51311,
+      "sha256": "df3252460fe6bdce79f822ce937f93b40b47d8790dc582ab511d06ff1ba86180"
     },
     {
       "path": "src/client/js/matrix.js",
@@ -445,8 +489,8 @@
     },
     {
       "path": "src/client/js/pcb_workbench.js",
-      "size_bytes": 27163,
-      "sha256": "9abb9169b6297cddb54573705a8bea08938e8dd1ef17f1530c24e6ee63303a2b"
+      "size_bytes": 34987,
+      "sha256": "bd60b68e9ee9d588f3d05392d95b0b028c1821469a42f0d8579e2eb0fda4f1d3"
     },
     {
       "path": "src/client/js/properties_ui.js",
@@ -455,8 +499,8 @@
     },
     {
       "path": "src/client/js/snap_overlay.js",
-      "size_bytes": 6526,
-      "sha256": "837d012dd5f1caa3c7af7a28bc6a384a7b58feebb63aea8edb1569aa9d4da2d5"
+      "size_bytes": 9121,
+      "sha256": "128c098c60eb26c425554e53788b33db3375d4d9482e1f5a9581b6b9d0fa81de"
     },
     {
       "path": "src/client/js/stream_parser.js",
@@ -499,14 +543,44 @@
       "sha256": "f794e2445a84dd29d130fbd63bd27a65101056ffff9f9b1418871cea80049dec"
     },
     {
+      "path": "src/component_library/digikey_adapter.py",
+      "size_bytes": 2234,
+      "sha256": "91f77a424dff4823c7491056787045cd40dd835762e70987ece4954851357635"
+    },
+    {
+      "path": "src/component_library/easyeda_route.py",
+      "size_bytes": 3734,
+      "sha256": "b543d532174a9d3ceadf5f08ecb0c6d71c32ebf193f9252ac81a9d0999aa5eb0"
+    },
+    {
+      "path": "src/component_library/grainger_adapter.py",
+      "size_bytes": 1239,
+      "sha256": "2f16793fc1da05e8d57d69e7ac8983cfc5e2ec1491882eb787466852c9801805"
+    },
+    {
+      "path": "src/component_library/mcmaster_adapter.py",
+      "size_bytes": 14982,
+      "sha256": "080a94fb0db0939dffe451642ffe85484470da17347977d94dce6564242f4fb2"
+    },
+    {
+      "path": "src/component_library/mouser_adapter.py",
+      "size_bytes": 3885,
+      "sha256": "6588d0f6cbeef5769d299ec545a63a85aa9f7c03ad9d61b411ca28343162ec78"
+    },
+    {
+      "path": "src/component_library/proxy_step_generator.py",
+      "size_bytes": 8343,
+      "sha256": "9873f1db5f5314cd2629675f6f1b2dc5f469c523ec127ece4615e2a0adfedb2e"
+    },
+    {
       "path": "src/component_library/repository.py",
-      "size_bytes": 14029,
-      "sha256": "45b9509922aaed71dc5ffb4226a7cc43ab76e4ed4fd88bd3a621377bf89f8ace"
+      "size_bytes": 15579,
+      "sha256": "2b6ce5ebb9a147effa89477b7619cbc228d3009b226f1b808e9ec8647d397008"
     },
     {
       "path": "src/component_library/routes.py",
-      "size_bytes": 2571,
-      "sha256": "e7432b1d782ea08b67da9f5ce4d163eac9ed8d00751101325fd3c7cb14f63205"
+      "size_bytes": 12677,
+      "sha256": "59f78f091a301d36e9b62d7db648f3296041fd3149bdda92b7cbf2ecafda2be2"
     },
     {
       "path": "src/config.py",
@@ -525,13 +599,13 @@
     },
     {
       "path": "src/core/document.py",
-      "size_bytes": 31290,
-      "sha256": "4d7ba50d2273edc509ed02c4e4c03b5298f6df0ff4e58a50233f5f98a14a8f29"
+      "size_bytes": 32131,
+      "sha256": "b106be6570891fde0b75beb69867bb7a9b75fffa7bb80ccf428d745e59224010"
     },
     {
       "path": "src/core/feature_ops.py",
-      "size_bytes": 38325,
-      "sha256": "a39e6d34a2897e84430ebe600b06803eca59062b4cad403e9e9d71b7dcc306ce"
+      "size_bytes": 46482,
+      "sha256": "e26758a55f8bd4b9003c4d91ec66d3d9365534ebed594dd099098e3fba17f6b9"
     },
     {
       "path": "src/core/header.py",
@@ -539,9 +613,19 @@
       "sha256": "6462a167ba9949bee19fcac466b3405014b16118d739bc4d8c6adbbd583decf4"
     },
     {
+      "path": "src/core/model_library.py",
+      "size_bytes": 4561,
+      "sha256": "46056cda71da82ebdf357010a5c4e7d18de75faac6479f4df2991a4ecce55a20"
+    },
+    {
       "path": "src/core/occ_compat.py",
       "size_bytes": 2264,
       "sha256": "8462da8663a1c4f1d1d25b0f2e54f84d50e7958a62597cfafe247a312ea787c7"
+    },
+    {
+      "path": "src/core/parts_catalog.py",
+      "size_bytes": 10848,
+      "sha256": "4bb8a20e684b77cb4362a5c2f11a45940e54f0606689cb3581a5fdf54b26c058"
     },
     {
       "path": "src/core/primitive_fitter.py",
@@ -569,6 +653,11 @@
       "sha256": "d42671000218c9732df95263d5d8a3554fdd48cde88829276d0a0ce78698c975"
     },
     {
+      "path": "src/digikey_v4_client.py",
+      "size_bytes": 3962,
+      "sha256": "9c21fc78c4b3119b6698367ee45554b269ae1ca54b19a780130ec93db21bfd84"
+    },
+    {
       "path": "src/importers/__init__.py",
       "size_bytes": 1408,
       "sha256": "b6ab59cc8d650d3674051cd1bde5c748345c11507962b40be37767f7eb75bcae"
@@ -580,8 +669,8 @@
     },
     {
       "path": "src/importers/occt_importer.py",
-      "size_bytes": 44390,
-      "sha256": "c5940a87d854daa1442add992619f116943b363e088266bc6932b12e585c9746"
+      "size_bytes": 45125,
+      "sha256": "2e0504d7898620be8e973e1ad19989dace7d1d8d06965d00e6875cbf79f70c09"
     },
     {
       "path": "src/importers/trimesh_importer.py",
@@ -600,8 +689,8 @@
     },
     {
       "path": "src/server/app.py",
-      "size_bytes": 210410,
-      "sha256": "5d6549217441493d2619dbb1e9cc7e46a173943ea93693a768b5f8c7cb7d0dca"
+      "size_bytes": 219973,
+      "sha256": "33422ed589b210bc3d94230b44c475a376ec76970a033d92b528072854a2e5e9"
     },
     {
       "path": "src/server/backpressure.py",
@@ -860,8 +949,8 @@
     },
     {
       "path": "src/ui/canonical_tool_manifest.py",
-      "size_bytes": 62818,
-      "sha256": "85f204893969b9931dfcd4e3c9cf66b3725371fc3598cc9addd8c229db5870f7"
+      "size_bytes": 60394,
+      "sha256": "9366baa4d408b08423c531d11c80adadf8e92fcd672725ac3d0b443976372e43"
     },
     {
       "path": "src/ui/gizmo_sliders.py",
@@ -875,8 +964,8 @@
     },
     {
       "path": "tests/test_component_library.py",
-      "size_bytes": 3175,
-      "sha256": "f15287ad2988773603d66383f3b979485c3fa68c448a7db5d1e3bf8d21a7a92d"
+      "size_bytes": 4050,
+      "sha256": "2115fbdd0bbec54a3cb41c0a611cc8f0a9064319c5fb32a558c1fc5c154bce2c"
     },
     {
       "path": "tests/test_document_duplicate.py",
@@ -900,8 +989,13 @@
     },
     {
       "path": "tests/test_imperial_toolbar_preferences.py",
-      "size_bytes": 1893,
-      "sha256": "bdb2636a50b33a4c14aa5e9863f52bbe778ec46da6356bcb7c2371a6af64016f"
+      "size_bytes": 1972,
+      "sha256": "97ebf76da8472387a6bb27d9c4cc99beba3842c20f141142fbba733128ff3066"
+    },
+    {
+      "path": "tests/test_mcmaster_adapter.py",
+      "size_bytes": 1744,
+      "sha256": "9f3e2d8cec56e1b4373bf6eaf1e52d5b50bf7aa52fa345e01fbd735eb501acbd"
     },
     {
       "path": "tests/test_truckcad.py",

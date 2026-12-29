@@ -24,6 +24,7 @@ temp/
 .env
 .env.*
 !.env.example
+!.env.mcmaster.example
 *.pem
 *.key
 *credentials*.json
