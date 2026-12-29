@@ -105,7 +105,6 @@ class ElectricalWorkbenchUI {
       ['zap','Source','source'],
       ...(!hasCanonicalWire ? [['cable','Wire','wire']] : []),
       ['plug-zap','Ground','ground'],
-      ['circuit-board','Parts','catalog'],
       ['gauge','Multimeter','meter'],
       ['battery-full','EV Pack','battery'],
       ['activity','Analyze','analyze'],
@@ -144,11 +143,12 @@ class ElectricalWorkbenchUI {
   }
 
   open(mode='overview') {
+    if (mode === 'catalog' && window.gp3dComponentLibrary?.open) {
+      window.gp3dComponentLibrary.open();
+      return;
+    }
     this.mode=mode;
     this.paneView?.activate({ title: 'ELECTRICAL WORKBENCH', subtitle: this._modeLabel(mode), stateLabel: 'Active', level: 'active' });
-    const _isTall = ['meter', 'battery', 'analyze', 'source', 'catalog'].includes(mode);
-    document.getElementById('right-drawer')?.classList.toggle('gp3d-pane-tall', _isTall);
-    document.getElementById('action-pane-container')?.classList.toggle('cp-host-tall', _isTall);
     if (mode === 'breadboard' || mode === 'pcb') {
       const title = mode === 'pcb' ? 'PCB DESIGN & MANUFACTURING' : 'BREADBOARD & DIGITAL ELECTRONICS LAB';
       this.pane.innerHTML = `<div class="ew-panel"><div class="ew-section"><h4>${title}</h4><div class="ew-muted">The dedicated workbench is open in the main workspace. This shared Tool Operations pane remains available for contextual status and controls.</div></div></div>`;
@@ -221,7 +221,7 @@ class ElectricalWorkbenchUI {
       <div class="ew-section"><h4>Engineering domains</h4><div class="ew-grid">
         ${['Automotive','EV & Battery','Residential AC','Industrial Controls','Renewable Energy','Power Electronics'].map(x=>`<button class="ew-btn" data-ew-domain="${x}">${x}</button>`).join('')}
       </div></div>
-      <div class="ew-grid three"><button class="ew-btn" data-ew-action="source">Add source</button><button class="ew-btn" data-ew-action="wire">Add wire</button><button class="ew-btn" data-ew-action="catalog">Parts catalog</button><button class="ew-btn" data-ew-action="load">Add load</button><button class="ew-btn" data-ew-action="meter">Multimeter</button><button class="ew-btn" data-ew-action="battery">EV battery pack</button><button class="ew-btn" data-ew-action="analyze">DC analysis</button><button class="ew-btn" data-ew-action="breadboard">Graphical breadboard</button><button class="ew-btn" data-ew-action="pcb">PCB / Gerber</button></div>
+      <div class="ew-grid three"><button class="ew-btn" data-ew-action="source">Add source</button><button class="ew-btn" data-ew-action="wire">Add wire</button><button class="ew-btn" data-ew-action="catalog">Parts Library</button><button class="ew-btn" data-ew-action="load">Add load</button><button class="ew-btn" data-ew-action="meter">Multimeter</button><button class="ew-btn" data-ew-action="battery">EV battery pack</button><button class="ew-btn" data-ew-action="analyze">DC analysis</button><button class="ew-btn" data-ew-action="breadboard">Graphical breadboard</button><button class="ew-btn" data-ew-action="pcb">PCB / Gerber</button></div>
       <div class="ew-section"><h4>Network inventory</h4><table class="ew-table"><tr><td>Nodes</td><td>${m.nodes.length}</td></tr><tr><td>Components</td><td>${m.components.length}</td></tr><tr><td>Wires</td><td>${m.wires.length}</td></tr><tr><td>Battery packs</td><td>${m.battery_packs.length}</td></tr><tr><td>Analysis</td><td>${this._esc(m.analysis.status)}</td></tr></table></div>
       <div class="ew-warning">Simulation currently supports linear DC nodal analysis. AC/transient, nonlinear devices, thermal coupling, physical hardware I/O and 3D harness routing are staged capabilities, not yet active solvers.</div>
     `);
@@ -255,7 +255,10 @@ class ElectricalWorkbenchUI {
       </div><div class="ew-muted">AWG resistance is an approximate copper reference at 20 °C. Ampacity is not inferred: installation temperature, bundling, insulation, length, terminals and applicable standards must be considered.</div>
     `);
     if(mode==='load') return this._panel('ELECTRICAL LOAD', `<div class="ew-section"><h4>Resistive load</h4><div class="ew-field"><label>Connection node</label><select id="ew-load-node">${this._nodeOptions(m.nodes[1]?.id||'GND')}</select></div><div class="ew-field"><label>Resistance (Ω)</label><input id="ew-load-r" type="number" min="0.001" value="12"></div><button class="ew-btn primary" data-ew-submit="resistor">Add resistor to ground</button></div>`);
-    if(mode==='catalog') return this._renderDistributors();
+    if(mode==='catalog') return this._panel('ELECTRICAL PARTS LIBRARY', `
+      ${Object.entries(this.catalog.components).map(([group,items])=>`<div class="ew-section"><h4>${this._esc(group)}</h4><div class="ew-grid">${items.map(item=>`<button class="ew-btn" data-ew-part="${this._esc(item)}">${this._esc(item.replaceAll('_',' '))}</button>`).join('')}</div></div>`).join('')}
+      <div class="ew-muted">The catalog is extensible. Manufacturer part numbers, verified datasheets, 2D symbols, 3D models, pin maps and supplier links will be attached as library records.</div>
+    `);
     if(mode==='meter') return this._renderMeter();
     if(mode==='battery') return this._panel('EV PRISMATIC BATTERY DESIGN', `
       <div class="ew-section"><h4>Cell & pack configuration</h4>
@@ -270,131 +273,6 @@ class ElectricalWorkbenchUI {
       <div class="ew-warning">Prismatic cell values are generic engineering placeholders until replaced by the exact cell datasheet. This model does not yet validate thermal runaway, fault propagation, pack venting, cooling, contactor coordination, isolation or regulatory compliance. The BMS contactors default open.</div>
     `);
     if(mode==='analyze') return this._renderAnalysis();
-  }
-
-
-  _renderDistributors() {
-    const vendors = [
-      { id: 'all', label: 'All Local', url: '' },
-      { id: 'Grainger', label: 'Grainger', url: 'https://www.grainger.com/search?searchQuery=' },
-      { id: 'McMaster-Carr', label: 'McMaster-Carr', url: 'https://www.mcmaster.com/' },
-      { id: 'LCSC', label: 'LCSC', url: 'https://www.lcsc.com/search?q=' },
-      { id: 'DigiKey', label: 'DigiKey', url: 'https://www.digikey.com/en/products/result?keywords=' },
-      { id: 'Mouser', label: 'Mouser', url: 'https://www.mouser.com/c/?q=' },
-    ];
-    this._activeVendor = this._activeVendor || 'all';
-    this._partQuery = this._partQuery || '';
-    const active = vendors.find(v => v.id === this._activeVendor) || vendors[0];
-    const searchUrl = active.url ? `${active.url}${encodeURIComponent(this._partQuery || '')}` : '';
-
-    this._panel('PARTS & DISTRIBUTOR BROWSER', `
-      <div class="ew-section">
-        <h4>Distributors</h4>
-        <div class="ew-grid three">
-          ${vendors.map(v => `<button type="button" class="ew-btn ${this._activeVendor === v.id ? 'primary' : ''}" data-dist-tab="${this._esc(v.id)}">${this._esc(v.label)}</button>`).join('')}
-        </div>
-        <div class="ew-row" style="margin-top:6px;">
-          <input id="ew-dist-q" placeholder="Search MPN, SKU, or part..." value="${this._esc(this._partQuery)}" style="flex:1;">
-          <button type="button" class="ew-btn primary" id="ew-dist-search">Search</button>
-        </div>
-        ${searchUrl ? `<div style="margin-top:6px;"><a class="ew-btn" style="display:block;text-align:center;text-decoration:none;" href="${this._esc(searchUrl)}" target="_blank" rel="noopener noreferrer">Open ${this._esc(active.label)} in new tab ↗</a></div>` : ''}
-      </div>
-      <div class="ew-section">
-        <h4>Local Catalog Results (${this._esc(active.label)})</h4>
-        <div id="ew-dist-results" class="ew-muted">Loading…</div>
-      </div>
-      <div class="ew-section">
-        <h4>Import CSV / BOM (${this._esc(active.id === 'all' ? 'CSV' : active.label)})</h4>
-        <textarea id="ew-dist-csv" rows="3" placeholder="SKU,MPN,Manufacturer,Description,Domain,Length_mm,Width_mm,Height_mm" style="width:100%;font-size:10px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:4px;"></textarea>
-        <button type="button" class="ew-btn primary" id="ew-dist-import" style="margin-top:4px;width:100%;">Import CSV to Catalog</button>
-      </div>
-      ${Object.entries(this.catalog?.components || {}).map(([group,items])=>`<div class="ew-section"><h4>${this._esc(group)}</h4><div class="ew-grid">${items.map(item=>`<button class="ew-btn" data-ew-part="${this._esc(item)}">${this._esc(item.replaceAll('_',' '))}</button>`).join('')}</div></div>`).join('')}
-    `);
-
-    const basePath = window.location.pathname.startsWith('/cad') ? '/cad' : '';
-    const loadResults = async () => {
-      const box = this.pane.querySelector('#ew-dist-results');
-      if (!box) return;
-      try {
-        const params = new URLSearchParams();
-        if (this._activeVendor && this._activeVendor !== 'all') params.set('vendor', this._activeVendor);
-        if (this._partQuery) params.set('q', this._partQuery);
-        const resp = await fetch(`${basePath}/api/parts/search?${params.toString()}`);
-        const data = await resp.json();
-        const items = data.parts || [];
-        if (!items.length) {
-          box.innerHTML = '<span class="ew-muted">No local matches yet. Open the distributor tab above or paste CSV rows to import.</span>';
-          return;
-        }
-        box.innerHTML = items.map(it => `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid rgba(148,163,184,0.18);font-size:10px;">
-            <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-              <b>${this._esc(it.name)}</b><br>
-              <span class="ew-muted">${this._esc(it.provenance?.vendor || '')} · ${this._esc(it.manufacturer_part_number || '')} · ${this._esc(it.domain || '')}</span>
-            </div>
-            <button type="button" class="ew-btn primary" data-spawn-part="${this._esc(it.part_id)}" style="flex:0 0 auto;padding:3px 6px;">Spawn 3D</button>
-          </div>
-        `).join('');
-        box.querySelectorAll('[data-spawn-part]').forEach(btn => {
-          btn.addEventListener('click', async () => {
-            try {
-              const sr = await fetch(`${basePath}/api/parts/spawn`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ part_id: btn.dataset.spawnPart }),
-              });
-              const sd = await sr.json();
-              if (!sr.ok || sd.status === 'error') throw new Error(sd.error || `HTTP ${sr.status}`);
-              window.dispatchEvent(new CustomEvent('gp3d:sync-document', { detail: sd }));
-              this._status(sd.message || 'Spawned part into 3D DAG.', false);
-            } catch (err) {
-              this._status(`Spawn failed: ${err.message}`, true);
-            }
-          });
-        });
-      } catch (err) {
-        box.innerHTML = `<span class="ew-muted">Catalog API unavailable: ${this._esc(err.message)}</span>`;
-      }
-    };
-
-    this.pane.querySelectorAll('[data-dist-tab]').forEach(b => {
-      b.addEventListener('click', () => {
-        this._activeVendor = b.dataset.distTab;
-        this._renderDistributors();
-      });
-    });
-    const qInput = this.pane.querySelector('#ew-dist-q');
-    const qBtn = this.pane.querySelector('#ew-dist-search');
-    const runSearch = () => {
-      this._partQuery = (qInput?.value || '').trim();
-      this._renderDistributors();
-    };
-    if (qBtn) qBtn.addEventListener('click', runSearch);
-    if (qInput) qInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(); });
-    const impBtn = this.pane.querySelector('#ew-dist-import');
-    if (impBtn) {
-      impBtn.addEventListener('click', async () => {
-        const csvText = this.pane.querySelector('#ew-dist-csv')?.value || '';
-        try {
-          const ir = await fetch(`${basePath}/api/parts/import_csv`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              csv_text: csvText,
-              vendor: this._activeVendor === 'all' ? 'CSV' : this._activeVendor,
-              domain: 'general',
-            }),
-          });
-          const idata = await ir.json();
-          if (!ir.ok || idata.status === 'error') throw new Error(idata.error || `HTTP ${ir.status}`);
-          this._status(`Imported ${idata.imported}, updated ${idata.updated} (total ${idata.total}).`, false);
-          loadResults();
-        } catch (err) {
-          this._status(`CSV import failed: ${err.message}`, true);
-        }
-      });
-    }
-    loadResults();
   }
 
   _renderMeter() {

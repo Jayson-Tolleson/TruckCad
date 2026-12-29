@@ -23,7 +23,7 @@ assert.match(toolbar, /new Set\(\['electrical', 'wiring & electrical', 'pcb'\]\)
 assert.match(toolbar, /primary\.appendChild\(button\)/);
 assert.match(electrical, /data-ew-merged/);
 assert.match(electrical, /\['cpu','PCB Lab','pcb'\]/);
-assert.match(manifest, /"label": "Wire Routing"[\s\S]*?"command": "WIRE_ROUTE"/);
+assert.match(manifest, /"label": "Wire"[\s\S]*?"command": "WIRE_CREATE"[\s\S]*?"route_style"/);
 
 // Assembly overlay controls use the same canonical tool button structure.
 const assemblyStart = index.indexOf('id="gp3d-assembly-bar"');
@@ -35,7 +35,7 @@ assert.ok(assemblyButtons.length >= 9, 'assembly toolbar should retain its joint
 assert.ok(assemblyButtons.every((button) => /class="tool-btn gp3d-assy-button"/.test(button)), 'assembly buttons use the same tool-btn skin');
 assert.match(assemblyMarkup, /<i data-lucide=/);
 assert.match(assemblyMarkup, /<span class="tool-text">/);
-assert.match(index, /if \(window\.lucide\?\.createIcons\) window\.lucide\.createIcons\(\)/);
+assert.match(index, /if \(window\.lucide\?\.createIcons\) window\.lucide\.createIcons\(\{ root: assyBar \}\)/);
 
 // Inch is the first-run preference; all stored/model dimensions remain mm.
 assert.match(units, /DEFAULT_LINEAR_UNIT = 'in'/);

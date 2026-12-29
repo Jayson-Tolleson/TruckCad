@@ -247,7 +247,17 @@ class PartDefinition:
                 raise ValueError(
                     "Imported mesh contains an out-of-range vertex index"
                 )
-            if len(indices) % 3:
+            is_wire = (
+                self.mesh_type == "wireframe"
+                or bool((self.params or {}).get("is_wireframe_only"))
+                or bool((self.params or {}).get("is_cross_section"))
+            )
+            if is_wire:
+                if len(indices) % 2:
+                    raise ValueError(
+                        "Wireframe line index count must be divisible by 2"
+                    )
+            elif len(indices) % 3:
                 raise ValueError(
                     "Imported triangle index count must be divisible by 3"
                 )
@@ -558,6 +568,8 @@ class CADDocument:
         for part in self.parts.values():
             if not part.visible:
                 continue
+            if part.mesh_type == "wireframe" or (part.params or {}).get("is_wireframe_only"):
+                continue
             v, idx = part.generate_mesh()
             if len(v) == 0:
                 continue
@@ -604,6 +616,12 @@ class CADDocument:
                 "material": part.material,
                 "density": part.density_g_cm3,
                 "visible": part.visible,
+                "mesh_type": part.mesh_type,
+                "is_wireframe_only": (
+                    part.mesh_type == "wireframe"
+                    or bool((part.params or {}).get("is_wireframe_only"))
+                    or bool((part.params or {}).get("is_cross_section"))
+                ),
             }
         return manifest
 

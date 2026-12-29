@@ -10,8 +10,12 @@ import copy
 import os
 import struct
 import sys
+import math
+import shutil
+import subprocess
+import tempfile
 import numpy as np
-from quart import Quart, websocket, jsonify, request, send_from_directory
+from quart import Quart, websocket, jsonify, request, send_from_directory, Response
 from hypercorn.config import Config
 from hypercorn.asyncio import serve
 
@@ -30,7 +34,9 @@ from src.ui.app_window import AppWindow, ThemeMode, ProjectionMode
 from src.ui.gizmo_sliders import GizmoSliders, GizmoAxis, GizmoMode
 from src.truckcad.routes import register_truckcad_routes
 from src.truckcad.electrical.routes import register_electrical_routes
+from src.component_library.routes import register_component_library_routes
 from src.core.document import CADDocument, CommandDispatcher, SelectionFilter
+from src.core.assembly_joints import align_part_to_joint_datums, drive_part_at_joint_datum
 from src.core.sdf import dissolve_coplanar_triangles
 
 from src.importers import get_importer_for_extension
@@ -54,6 +60,9 @@ app = Quart(
     static_url_path="",
 )
 
+from src.catalog_routes import catalog_bp
+app.register_blueprint(catalog_bp)
+
 # Large CAD/mesh uploads: 750 MiB file plus multipart overhead.
 app.config["MAX_CONTENT_LENGTH"] = 800 * 1024 * 1024
 app.config["MAX_FORM_MEMORY_SIZE"] = 2 * 1024 * 1024
@@ -62,6 +71,7 @@ app.config["MAX_FORM_MEMORY_SIZE"] = 2 * 1024 * 1024
 # are isolated from the active CADDocument and the GeoParametric3D viewport state.
 register_truckcad_routes(app)
 register_electrical_routes(app)
+register_component_library_routes(app)
 
 
 # Core Runtime Subsystems
@@ -190,6 +200,21 @@ async def ws_geometry():
 # ---------------------------------------------------------------------------
 # UI, Toolbar, and Metrology REST Endpoints
 # ---------------------------------------------------------------------------
+@app.route("/api/session/bootstrap", methods=["GET"])
+async def session_bootstrap():
+    """Return one authoritative startup snapshot for the GUI and assembly tools."""
+    return jsonify({
+        **_document_response(),
+        "runtime": {
+            "api_ready": True,
+            "document_ready": True,
+            "websocket_endpoint": "/ws/geometry",
+            "document_uuid": cad_document.metadata.uuid,
+            "animation_mp4_transcode_available": bool(shutil.which("ffmpeg")),
+        },
+    }), 200
+
+
 @app.route("/api/toolbar", methods=["GET"])
 async def get_toolbar():
     """Return the canonical GeoParametic3D tool  manifest categorized into 3 rows."""
@@ -754,7 +779,7 @@ async def execute_toolbar_action():
         await stream_server.broadcast_geometry(v, idx_buf)
         return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {size} {kind} ({thread_style}, {quality})"))
 
-    elif command == "WIRE_CREATE" and str(params.get("mode") or "Straight Run") == "Straight Run":  # GP3D_WIRE_ROUTE_MERGE
+    elif command == "WIRE_CREATE" and str(params.get("route_style") or "Straight") == "Straight":
         # Exact conductor OD (mm) + typical insulation wall for 24 AWG -> 1000 kcmil
         awg_od_mm = {
             "24 AWG": 1.45, "22 AWG": 1.65, "20 AWG": 1.90, "18 AWG": 2.25,
@@ -857,7 +882,7 @@ async def execute_toolbar_action():
         await stream_server.broadcast_geometry(v, idx_buf)
         return jsonify(_document_response(part_id=new_part.part_id, message=f"Created {kind} ({l_mm:.0f} x {w_mm:.0f} x {t_mm:.1f} mm)"))
 
-    elif command == "WIRE_ROUTE" or (command == "WIRE_CREATE" and str(params.get("mode") or "Straight Run") != "Straight Run"):
+    elif command in ("WIRE_ROUTE", "WIRE_CREATE"):
         awg_od_mm = {
             "24 AWG": 1.45, "22 AWG": 1.65, "20 AWG": 1.90, "18 AWG": 2.25,
             "16 AWG": 2.65, "14 AWG": 3.20, "12 AWG": 3.70, "10 AWG": 4.40,
@@ -870,7 +895,7 @@ async def execute_toolbar_action():
             "Green (GND)": "#16a34a", "Blue": "#2563eb", "Orange (HV)": "#f97316",
         }
         gauge = str(params.get("gauge") or "12 AWG")
-        route_style = str(params.get("route_style") or params.get("mode") or "S-Bend")
+        route_style = str(params.get("route_style") or "S-Bend")
         rx = float(params.get("run_x_mm", 220.0))
         ry = float(params.get("run_y_mm", 120.0))
         rz = float(params.get("run_z_mm", 60.0))
@@ -1102,8 +1127,8 @@ async def execute_toolbar_action():
     elif command == "JOINT_COMMIT":
         datum_a = params.get("datum_a") or {}
         datum_b = params.get("datum_b") or {}
-        part_a_id = datum_a.get("partId") or params.get("part_a")
-        part_b_id = datum_b.get("partId") or params.get("part_b")
+        part_a_id = datum_a.get("partId") or datum_a.get("part_id") or params.get("part_a")
+        part_b_id = datum_b.get("partId") or datum_b.get("part_id") or params.get("part_b")
         part_a = cad_document.parts.get(part_a_id)
         part_b = cad_document.parts.get(part_b_id)
         if not part_a or not part_b:
@@ -1112,30 +1137,26 @@ async def execute_toolbar_action():
             return jsonify({"status": "error", "error": "Cannot join a part to itself."}), 400
 
         joint_type = str(params.get("joint_type") or "rigid").lower()
+        if joint_type not in {"rigid", "revolute", "slider", "cylindrical", "planar", "ball", "pin_slot"}:
+            return jsonify({"status": "error", "error": f"Unsupported joint type: {joint_type}"}), 400
         flip = bool(params.get("flip", False))
         offset = float(params.get("offset", 0.0))
+        if not math.isfinite(offset):
+            return jsonify({"status": "error", "error": "Joint offset must be finite."}), 400
+
+        # Calculate alignment against a temporary transform first. A bad datum
+        # must not create an undo entry or partially mutate the assembly.
+        candidate = copy.copy(part_b)
+        candidate.position_mm = list(part_b.position_mm)
+        candidate.rotation_deg = list(part_b.rotation_deg)
+        try:
+            alignment = align_part_to_joint_datums(candidate, datum_a, datum_b, offset, flip)
+        except Exception as exc:
+            return jsonify({"status": "error", "error": f"Joint datum alignment failed: {exc}"}), 400
+
         _push_document_undo()
-
-        # Compute deterministic alignment: place part_b datum against part_a datum + offset along normal
-        norm = datum_a.get("normal") or [0.0, 0.0, 1.0]
-        if isinstance(norm, dict):
-            nx, ny, nz = float(norm.get("x", 0.0)), float(norm.get("y", 0.0)), float(norm.get("z", 1.0))
-        else:
-            nx, ny, nz = float(norm[0]), float(norm[1]), float(norm[2])
-        nlen = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-        nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
-        sign = -1.0 if flip else 1.0
-
-        oa = datum_a.get("origin") or part_a.position_mm
-        if isinstance(oa, dict):
-            ax, ay, az = float(oa.get("x", 0.0)), float(oa.get("y", 0.0)), float(oa.get("z", 0.0))
-        else:
-            ax, ay, az = float(oa[0]), float(oa[1]), float(oa[2])
-
-        target_pos = [ax + nx * sign * offset, ay + ny * sign * offset, az + nz * sign * offset]
-        part_b.position_mm = target_pos
-        if flip:
-            part_b.rotation_deg[1] = (part_b.rotation_deg[1] + 180.0) % 360.0
+        part_b.position_mm = list(alignment["position_mm"])
+        part_b.rotation_deg = list(alignment["rotation_deg"])
 
         if not hasattr(cad_document, "joints"):
             cad_document.joints = []
@@ -1145,10 +1166,16 @@ async def execute_toolbar_action():
             "joint_type": joint_type,
             "part_a": part_a_id,
             "part_b": part_b_id,
+            "part_a_id": part_a_id,
+            "part_b_id": part_b_id,
             "part_a_name": part_a.name,
             "part_b_name": part_b.name,
             "datum_a": datum_a,
             "datum_b": datum_b,
+            "anchor_mm": list(alignment["anchor_mm"]),
+            "axis": list(alignment["axis"]),
+            "base_position_mm": list(part_b.position_mm),
+            "base_rotation_deg": list(part_b.rotation_deg),
             "flip": flip,
             "offset": offset,
             "drive_value": 0.0,
@@ -1157,34 +1184,71 @@ async def execute_toolbar_action():
         cad_document.mutate_sequence()
         v, idx_buf = cad_document.get_combined_geometry()
         await stream_server.broadcast_geometry(v, idx_buf)
-        return jsonify(_document_response(joint=joint_node, message=f"Committed {joint_type.title()} joint: {part_a.name} ↔ {part_b.name}"))
+        return jsonify(_document_response(
+            joint=joint_node,
+            alignment=alignment,
+            message=f"Committed {joint_type.title()} joint: {part_a.name} ↔ {part_b.name}; selected datums aligned.",
+            python_command=(
+                "from src.core.assembly_joints import align_part_to_joint_datums\n"
+                f"align_part_to_joint_datums(part_b, {datum_a!r}, {datum_b!r}, "
+                f"offset_mm={offset!r}, flip={flip!r})"
+            ),
+        ))
 
     elif command == "JOINT_DELETE":
-        jid = params.get("joint_id")
-        if hasattr(cad_document, "joints") and jid:
-            _push_document_undo()
-            cad_document.joints = [j for j in cad_document.joints if j.get("id") != jid]
-            cad_document.mutate_sequence()
-        return jsonify(_document_response(deleted_joint_id=jid))
+        jid = str(params.get("joint_id") or "").strip()
+        joints = getattr(cad_document, "joints", [])
+        if not jid:
+            return jsonify({"status": "error", "error": "A joint ID is required."}), 400
+        if not any(joint.get("id") == jid for joint in joints):
+            return jsonify({"status": "error", "error": f"Joint not found: {jid}"}), 404
+        _push_document_undo()
+        cad_document.joints = [joint for joint in joints if joint.get("id") != jid]
+        cad_document.mutate_sequence()
+        return jsonify(_document_response(
+            deleted_joint_id=jid,
+            message=f"Removed assembly joint {jid}.",
+            python_command=f"cad_document.joints = [joint for joint in cad_document.joints if joint.get('id') != {jid!r}]",
+        ))
 
     elif command == "JOINT_DRIVE":
         jid = params.get("joint_id")
         drive_val = float(params.get("drive_value", 0.0))
-        if hasattr(cad_document, "joints") and jid:
-            joint = next((j for j in cad_document.joints if j.get("id") == jid), None)
-            if joint:
-                joint["drive_value"] = drive_val
-                pb = cad_document.parts.get(joint["part_b"])
-                if pb:
-                    jt = joint.get("joint_type")
-                    if jt in ("revolute", "cylindrical", "ball"):
-                        pb.rotation_deg[2] = drive_val
-                    elif jt in ("slider", "pin_slot"):
-                        pb.position_mm[0] = drive_val
-                cad_document.mutate_sequence()
-                v, idx_buf = cad_document.get_combined_geometry()
-                await stream_server.broadcast_geometry(v, idx_buf)
-        return jsonify(_document_response())
+        if not math.isfinite(drive_val):
+            return jsonify({"status": "error", "error": "Joint drive value must be finite."}), 400
+        joint = next((j for j in getattr(cad_document, "joints", []) if j.get("id") == jid), None)
+        if not joint:
+            return jsonify({"status": "error", "error": f"Joint not found: {jid}"}), 404
+        part_b = cad_document.parts.get(joint.get("part_b_id") or joint.get("part_b"))
+        if not part_b:
+            return jsonify({"status": "error", "error": "The driven joint's Part B is missing."}), 404
+        try:
+            # Evaluate on a candidate first so invalid axes or transforms never
+            # create an undo entry or partially alter the assembly.
+            candidate = copy.copy(part_b)
+            candidate.position_mm = list(part_b.position_mm)
+            candidate.rotation_deg = list(part_b.rotation_deg)
+            result = drive_part_at_joint_datum(candidate, joint, drive_val)
+            if not result.get("driven"):
+                return jsonify({"status": "error", "error": f"{joint.get('joint_type', 'unknown')} joints do not have a scalar drive in this workflow."}), 422
+            _push_document_undo()
+            part_b.position_mm = list(result["position_mm"])
+            part_b.rotation_deg = list(result["rotation_deg"])
+            joint["drive_value"] = drive_val
+            cad_document.mutate_sequence()
+            v, idx_buf = cad_document.get_combined_geometry()
+            await stream_server.broadcast_geometry(v, idx_buf)
+            return jsonify(_document_response(
+                joint=joint,
+                drive=result,
+                message=f"Applied {drive_val:g} {'degrees' if joint.get('joint_type') in ('revolute', 'cylindrical', 'ball') else 'millimetres'} to {joint.get('id') }.",
+                python_command=(
+                    "from src.core.assembly_joints import drive_part_at_joint_datum\n"
+                    f"drive_part_at_joint_datum(part_b, joint, drive_value={drive_val!r})"
+                ),
+            ))
+        except Exception as exc:
+            return jsonify({"status": "error", "error": f"Joint drive failed: {exc}"}), 400
 
     elif command == "VIEW_APPEARANCE":
         target_pid = params.get("part_id")
@@ -2283,12 +2347,95 @@ async def execute_toolbar_action():
         await stream_server.broadcast_geometry(v, idx)
         return jsonify(_document_response(part_id=created[-1] if created else part.part_id, message=f"Created circular pattern ({count} instances over {total_deg:.0f} deg)"))
 
-    elif command == "FEAT_XSECTION":
-        import math
-        from src.core.document import FeatureNode
-        from src.core.feature_ops import (
-            FeatureOperationError, shape_from_part, extract_cross_sections,
+    elif command == "PCB_INJECT_ASSEMBLY":
+        board_w = max(5.0, float(params.get("width_mm", 100.0)))
+        board_h = max(5.0, float(params.get("height_mm", 80.0)))
+        board_t = max(0.4, float(params.get("thickness_mm", 1.6)))
+        soldermask = str(params.get("soldermask") or "Green")
+        components = params.get("components") or []
+        mask_colors = {
+            "Green": "#15803d", "Matte Black": "#18181b",
+            "Blue": "#1d4ed8", "Red": "#b91c1c", "White": "#f1f5f9",
+        }
+        asm_id = f"pcb_asm_{uuid.uuid4().hex[:6]}"
+        _push_document_undo()
+        board_part = cad_document.add_part(
+            name=f"PCB_Board_{board_w:.0f}x{board_h:.0f}mm",
+            dimensions_mm=(board_w, board_h, board_t),
+            volume_cm3=(board_w * board_h * board_t) / 1000.0,
+            surface_area_cm2=(2.0 * (board_w * board_h + board_h * board_t + board_t * board_w)) / 100.0,
+            mesh_type="box",
+            params={
+                "is_pcb": True,
+                "pcb_assembly_id": asm_id,
+                "soldermask": soldermask,
+                "color_hex": mask_colors.get(soldermask, "#15803d"),
+                "metallic": 0.10,
+                "roughness": 0.45,
+                "opacity": 1.0,
+            },
+            position_mm=[0.0, 0.0, board_t * 0.5],
         )
+        board_part.feature_dag.add_feature(FeatureNode(
+            feature_id=f"{board_part.part_id}_pcb_src",
+            name=f"PCB Lab Substrate ({board_w:.1f}x{board_h:.1f}x{board_t:.1f}mm)",
+            feature_type="PCB_INJECT_ASSEMBLY",
+            parameters={"pcb_assembly_id": asm_id, "component_count": len(components)},
+        ))
+        created_ids = [board_part.part_id]
+        # Footprint body dimensions (L, W, H in mm)
+        fp_dims = {
+            "R_0603": (1.6, 0.8, 0.5), "C_0603": (1.6, 0.8, 0.8),
+            "LED_0603": (1.6, 0.8, 0.7), "SOIC8": (5.0, 4.0, 1.5),
+            "DIP14": (19.0, 7.6, 3.3), "TERM_2P": (10.0, 7.5, 10.0),
+            "USB_C": (9.0, 7.3, 3.2),
+        }
+        for comp in components:
+            ref = str(comp.get("ref") or "U")
+            fp_id = str(comp.get("part") or "SOIC8")
+            cx = float(comp.get("x", board_w * 0.5)) - board_w * 0.5
+            cy = float(comp.get("y", board_h * 0.5)) - board_h * 0.5
+            cl, cw, ch = fp_dims.get(fp_id, (4.0, 3.0, 1.5))
+            c_color = "#dc2626" if "LED" in fp_id else ("#92400e" if fp_id.startswith("C_") else "#1e293b")
+            c_part = cad_document.add_part(
+                name=f"{ref}_{fp_id}",
+                dimensions_mm=(cl, cw, ch),
+                volume_cm3=(cl * cw * ch) / 1000.0,
+                surface_area_cm2=(2.0 * (cl * cw + cw * ch + ch * cl)) / 100.0,
+                mesh_type="box",
+                params={
+                    "is_pcb_component": True,
+                    "pcb_assembly_id": asm_id,
+                    "parent_part_id": board_part.part_id,
+                    "ref_des": ref,
+                    "footprint": fp_id,
+                    "color_hex": c_color,
+                    "metallic": 0.25,
+                    "roughness": 0.45,
+                    "opacity": 1.0,
+                },
+                position_mm=[cx, cy, board_t + ch * 0.5],
+            )
+            c_part.feature_dag.add_feature(FeatureNode(
+                feature_id=f"{c_part.part_id}_pcb_comp",
+                name=f"PCB Component {ref} ({fp_id})",
+                feature_type="PCB_INJECT_ASSEMBLY",
+                parameters={"parent_part_id": board_part.part_id, "footprint": fp_id, "ref": ref},
+            ))
+            created_ids.append(c_part.part_id)
+
+        cad_document.mutate_sequence()
+        v, idx_buf = cad_document.get_combined_geometry()
+        await stream_server.broadcast_geometry(v, idx_buf)
+        return jsonify(_document_response(
+            part_id=board_part.part_id,
+            created_part_ids=created_ids,
+            message=f"Injected PCB 3D Assembly into viewport ({len(created_ids)} DAG object(s): 1 board + {len(components)} component(s))",
+        ))
+
+    elif command == "FEAT_XSECTION":
+        from src.core.document import PartDefinition
+        from src.core.feature_ops import compute_cross_section_wireframe
         target_pid = params.get("part_id")
         part = cad_document.parts.get(target_pid) if target_pid else cad_document.get_active_part()
         if not part:
@@ -2296,90 +2443,117 @@ async def execute_toolbar_action():
         axis = str(params.get("plane_axis") or "Z").upper()
         if axis not in ("X", "Y", "Z"):
             return jsonify({"status": "error", "error": "Cross-section axis must be X, Y or Z."}), 422
-        start_mm = float(params.get("start_offset_mm", params.get("clip_offset_mm", 0.0)))
-        count_n = int(round(float(params.get("section_count", 1))))
-        spacing_mm = float(params.get("spacing_mm", 25.4))
-        end_mm_raw = params.get("end_offset_mm", None)
-        end_mm = float(end_mm_raw) if end_mm_raw is not None and str(end_mm_raw) != "" else None
-        spacing_mode = str(params.get("spacing_mode") or "Start + N + Spacing")
-        samples = int(round(float(params.get("samples_per_edge", 16))))
-        if not math.isfinite(start_mm) or not math.isfinite(spacing_mm):
-            return jsonify({"status": "error", "error": "Cross-section offsets and spacing must be finite."}), 422
+        start_raw = params.get("start_offset_mm")
+        if start_raw is None or start_raw == "":
+            start_raw = params.get("clip_offset_mm", 0.0)
+        start_offset = float(start_raw)
+        if not math.isfinite(start_offset):
+            return jsonify({"status": "error", "error": "Cross-section starting point must be finite."}), 422
         try:
-            shape = shape_from_part(part, _part_occ_shapes.get(part.part_id))
-            slices = extract_cross_sections(
-                shape,
-                axis=axis,
-                start_offset_mm=start_mm,
-                count=count_n,
-                spacing_mm=spacing_mm,
-                end_offset_mm=end_mm,
-                spacing_mode=spacing_mode,
-                samples_per_edge=samples,
+            section_count = int(params.get("section_count", 1))
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "error": "Cross-section count (N) must be a whole number."}), 422
+        if section_count < 1 or section_count > 200:
+            return jsonify({"status": "error", "error": "Cross-section count (N) must be between 1 and 200."}), 422
+        spacing_mm = float(params.get("spacing_mm", 25.0))
+        if not math.isfinite(spacing_mm) or (section_count > 1 and abs(spacing_mm) < 1e-6):
+            return jsonify({"status": "error", "error": "Cross-section spacing must be a non-zero finite value when N > 1."}), 422
+
+        created_ids = []
+        section_planes = []
+        empty_slices = 0
+        for idx_i in range(section_count):
+            offset_i = start_offset + idx_i * spacing_mm
+            verts, idxs = compute_cross_section_wireframe(part, axis, offset_i)
+            section_planes.append({"axis": axis, "offset_mm": offset_i, "segment_count": int(len(idxs) // 2)})
+            if len(verts) == 0:
+                empty_slices += 1
+                continue
+            xsec_id = f"xsec_{uuid.uuid4().hex[:8]}"
+            xsec_name = (
+                f"{part.name} Section {idx_i + 1}/{section_count} ({axis} @ {offset_i:.1f}mm)"
+                if section_count > 1
+                else f"{part.name} Cross-Section ({axis} @ {offset_i:.1f}mm)"
             )
-        except FeatureOperationError as exc:
-            return jsonify({"status": "error", "error": str(exc)}), 422
-        except Exception as exc:
-            return jsonify({"status": "error", "error": f"Cross-section extraction failed: {exc}"}), 500
+            xsec_part = PartDefinition(
+                part_id=xsec_id,
+                name=xsec_name,
+                mesh_type="wireframe",
+                dimensions_mm=tuple(float(x) for x in part.dimensions_mm),
+                position_mm=[0.0, 0.0, 0.0],
+                rotation_deg=[0.0, 0.0, 0.0],
+                scale=[1.0, 1.0, 1.0],
+                volume_cm3=0.0,
+                surface_area_cm2=0.0,
+                visible=True,
+                params={
+                    "is_cross_section": True,
+                    "is_wireframe_only": True,
+                    "source_part_id": part.part_id,
+                    "xsection_axis": axis,
+                    "xsection_offset_mm": offset_i,
+                    "start_offset_mm": start_offset,
+                    "spacing_mm": spacing_mm,
+                    "section_index": idx_i + 1,
+                    "section_count": section_count,
+                    "color": [0.10, 0.88, 1.00],
+                    "segment_count": int(len(idxs) // 2),
+                },
+            )
+            xsec_part.mesh_vertices = verts
+            xsec_part.mesh_indices = idxs
+            xsec_part.feature_dag.add_feature(FeatureNode(
+                feature_id=f"{xsec_id}_wf",
+                name=f"Wireframe Slice ({axis} @ {offset_i:.1f}mm)",
+                feature_type="FEAT_XSECTION",
+                parameters={
+                    "source_part_id": part.part_id,
+                    "plane_axis": axis,
+                    "start_offset_mm": start_offset,
+                    "offset_mm": offset_i,
+                    "section_index": idx_i + 1,
+                    "section_count": section_count,
+                    "spacing_mm": spacing_mm,
+                    "wireframe_dag": True,
+                },
+            ))
+            cad_document.parts[xsec_id] = xsec_part
+            created_ids.append(xsec_id)
 
-        xsec_id = f"{part.part_id}_xsec_{len(part.feature_dag.nodes)+1}"
-        total_edges = sum(s["edge_count"] for s in slices)
         part.params["xsection_axis"] = axis
-        part.params["xsection_offset_mm"] = start_mm
-        part.params["xsection_count"] = len(slices)
-        part.params["cross_sections"] = slices
-
+        part.params["xsection_offset_mm"] = start_offset
+        part.params["xsection_count"] = section_count
+        part.params["xsection_spacing_mm"] = spacing_mm
         part.feature_dag.add_feature(FeatureNode(
-            feature_id=xsec_id,
-            name=f"Cross-Sections ({axis}, N={len(slices)}, {total_edges} edges)",
+            feature_id=f"{part.part_id}_xsec_{len(part.feature_dag.nodes)+1}",
+            name=f"Cross-Sections ({section_count}x {axis} from {start_offset:.1f}mm)",
             feature_type="FEAT_XSECTION",
             parameters={
                 "plane_axis": axis,
-                "spacing_mode": spacing_mode,
-                "start_offset_mm": start_mm,
-                "section_count": len(slices),
+                "start_offset_mm": start_offset,
+                "section_count": section_count,
                 "spacing_mm": spacing_mm,
-                "end_offset_mm": end_mm,
-                "edge_count": total_edges,
+                "created_part_ids": created_ids,
+                "wireframe_dag": True,
             },
         ))
-        for sl in slices:
-            slice_id = f"{xsec_id}_s{sl['index']}"
-            off_in = sl["offset_mm"] / 25.4
-            part.feature_dag.add_feature(FeatureNode(
-                feature_id=slice_id,
-                name=f"Section {sl['index']} @ {off_in:.3f} in [{sl['offset_mm']:.1f} mm] ({sl['edge_count']} edges)",
-                feature_type="SECTION_SLICE",
-                parameters={
-                    "parent_feature_id": xsec_id,
-                    "axis": sl["axis"],
-                    "offset_mm": sl["offset_mm"],
-                    "edge_count": sl["edge_count"],
-                    "total_length_mm": sl["total_length_mm"],
-                },
-                dependencies=[xsec_id],
-            ))
-            for cv in sl["curves"]:
-                curve_id = f"{slice_id}_e{cv['index']}"
-                len_in = cv["length_mm"] / 25.4
-                part.feature_dag.add_feature(FeatureNode(
-                    feature_id=curve_id,
-                    name=f"Edge {cv['index']} ({cv['curve_type']}, {len_in:.3f} in)",
-                    feature_type="SECTION_CURVE",
-                    parameters={
-                        "parent_feature_id": slice_id,
-                        "curve_type": cv["curve_type"],
-                        "length_mm": cv["length_mm"],
-                        "points": cv["points"],
-                    },
-                    dependencies=[slice_id],
-                ))
         cad_document.mutate_sequence()
+        if not created_ids:
+            return jsonify(_document_response(
+                status="error",
+                error=f"No cross-section intersections found for {part.name} on {axis} starting at {start_offset:.1f} mm ({section_count} plane(s)). Adjust Starting Point or Spacing to intersect the part.",
+                section_planes=section_planes,
+            )), 422
+        if created_ids:
+            cad_document.active_part_id = created_ids[-1]
+        note = f" ({empty_slices} plane(s) outside part bounds skipped)" if empty_slices else ""
         return jsonify(_document_response(
+            part_id=created_ids[-1],
+            created_part_ids=created_ids,
             modified_part_id=part.part_id,
-            message=f"Created {len(slices)} cross-section(s) along {axis} ({total_edges} B-Rep edge lines) on {part.name}.",
-            section_plane={"axis": axis, "offset_mm": start_mm},
-            cross_sections=slices,
+            message=f"Created {len(created_ids)} wireframe cross-section DAG object(s) on {axis} starting at {start_offset:.1f} mm ({part.name}){note}",
+            section_plane={"axis": axis, "offset_mm": start_offset, "section_count": section_count, "spacing_mm": spacing_mm},
+            section_planes=section_planes,
         ))
 
     elif command in ("INSPECT_MEASURE", "INSPECT_ANGLE", "INSPECT_FACE_AREA", "INSPECT_INTERFERENCE"):
@@ -3647,6 +3821,47 @@ async def export_model_route():
 
 
 
+@app.route("/api/animation/transcode-mp4", methods=["POST"])
+async def transcode_animation_mp4():
+    """Convert a browser WebM viewport capture to broadly compatible H.264 MP4."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return jsonify({"status": "error", "error": "FFmpeg is not installed on this server; the browser recording can be saved as WebM instead."}), 503
+    files = await request.files
+    uploaded = files.get("video")
+    if uploaded is None:
+        return jsonify({"status": "error", "error": "No video file was uploaded."}), 400
+
+    with tempfile.TemporaryDirectory(prefix="gp3d_animation_") as work_dir:
+        input_path = os.path.join(work_dir, "viewport_capture.webm")
+        output_path = os.path.join(work_dir, "viewport_capture.mp4")
+        uploaded.save(input_path)
+        if os.path.getsize(input_path) <= 0:
+            return jsonify({"status": "error", "error": "The uploaded recording is empty."}), 400
+        try:
+            completed = await asyncio.to_thread(
+                subprocess.run,
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", input_path,
+                 "-an", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                 "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", output_path],
+                capture_output=True, text=True, timeout=240, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return jsonify({"status": "error", "error": "MP4 conversion timed out. Save the WebM capture or record a shorter clip."}), 504
+        if completed.returncode != 0 or not os.path.isfile(output_path):
+            detail = (completed.stderr or "FFmpeg did not produce an MP4 file.").strip()[-1200:]
+            return jsonify({"status": "error", "error": f"MP4 conversion failed: {detail}"}), 422
+        with open(output_path, "rb") as stream:
+            mp4_bytes = stream.read()
+
+    return Response(
+        mp4_bytes,
+        mimetype="video/mp4",
+        headers={"Content-Disposition": 'attachment; filename="GeoParametric3D_Viewport.mp4"', "Cache-Control": "no-store"},
+    )
+
+
 @app.route("/api/script/run", methods=["POST"])
 async def run_cadquery_script():
     """Execute a pasted or dropped CadQuery Python script in the isolated .venv worker and import its output into the viewport."""
@@ -4057,153 +4272,6 @@ def run_workstation(host: str = "0.0.0.0", port: int = 5000):
     config.accesslog = "-"
     config.errorlog = "-"
     asyncio.run(serve(app, config))
-
-
-
-
-# ---------------------------------------------------------------------------
-# Unified Parts Catalog & CSV/BOM Importer (Grainger / McMaster / LCSC / APIs)
-# ---------------------------------------------------------------------------
-def _get_parts_catalog():
-    from src.core.parts_catalog import PartsCatalog
-    return PartsCatalog(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "instance", "parts_catalog.json")))
-
-
-@app.route("/api/parts/search", methods=["GET"])
-async def api_parts_search():
-    """Search normalized parts across all 7 domains and vendors."""
-    try:
-        cat = _get_parts_catalog()
-        items = cat.search(
-            domain=request.args.get("domain"),
-            vendor=request.args.get("vendor"),
-            category=request.args.get("category"),
-            query=request.args.get("q", ""),
-        )
-        return jsonify({"status": "success", "count": len(items), "parts": items})
-    except Exception as exc:
-        return jsonify({"status": "error", "error": str(exc)}), 500
-
-
-@app.route("/api/parts/import_csv", methods=["POST"])
-async def api_parts_import_csv():
-    """Import a CSV/BOM export (Grainger, McMaster-Carr, LCSC, DigiKey, Mouser)."""
-    try:
-        payload = await request.get_json(silent=True) or {}
-        csv_text = str(payload.get("csv_text") or "")
-        vendor = str(payload.get("vendor") or "CSV")
-        domain = str(payload.get("domain") or "general")
-        cat = _get_parts_catalog()
-        summary = cat.import_csv_text(csv_text, default_vendor=vendor, default_domain=domain)
-        return jsonify({"status": "success", **summary})
-    except ValueError as exc:
-        return jsonify({"status": "error", "error": str(exc)}), 422
-    except Exception as exc:
-        return jsonify({"status": "error", "error": str(exc)}), 500
-
-
-@app.route("/api/parts/spawn", methods=["POST"])
-async def api_parts_spawn():
-    """Spawn a catalog part into the active 3D DAG (STEP/STL if attached, else envelope box)."""
-    try:
-        payload = await request.get_json(silent=True) or {}
-        part_id = str(payload.get("part_id") or "").strip()
-        if not part_id:
-            return jsonify({"status": "error", "error": "part_id is required."}), 422
-        rec = _get_parts_catalog().get(part_id)
-        if not rec:
-            return jsonify({"status": "error", "error": f"Catalog part not found: {part_id}"}), 404
-
-        dims = rec.get("mechanical", {}).get("dimensions_mm") or [25.4, 25.4, 12.7]
-        dx, dy, dz = [max(0.1, float(v)) for v in (list(dims) + [25.4, 25.4, 12.7])[:3]]
-        cad_path = str(rec.get("cad_model") or "").strip()
-        created = None
-
-        if cad_path and os.path.isfile(cad_path):
-            ext = os.path.splitext(cad_path)[1].lower()
-            if ext in (".step", ".stp", ".iges", ".igs"):
-                from src.importers.occt_importer import OCCTImporter
-                imp = OCCTImporter().load(cad_path)
-                created = cad_document.add_part(
-                    name=rec["name"],
-                    dimensions_mm=imp.dimensions_mm,
-                    volume_cm3=imp.volume_cm3,
-                    surface_area_cm2=imp.surface_area_cm2,
-                    mesh_type="imported_mesh",
-                    params={"catalog_part_id": part_id, "provenance": rec.get("provenance", {}), "electrical": rec.get("electrical", {})},
-                )
-                created.mesh_vertices = imp.vertices
-                created.mesh_indices = imp.indices
-
-        if created is None:
-            created = cad_document.add_part(
-                name=rec["name"],
-                dimensions_mm=(dx, dy, dz),
-                volume_cm3=(dx * dy * dz) / 1000.0,
-                surface_area_cm2=(2.0 * (dx * dy + dy * dz + dz * dx)) / 100.0,
-                mesh_type="box",
-                params={"catalog_part_id": part_id, "provenance": rec.get("provenance", {}), "electrical": rec.get("electrical", {})},
-            )
-
-        cad_document.mutate_sequence()
-        v, idx = cad_document.get_combined_geometry()
-        await stream_server.broadcast_geometry(v, idx)
-        return jsonify(_document_response(part_id=created.part_id, message=f"Spawned {rec['name']} into 3D DAG."))
-    except Exception as exc:
-        return jsonify({"status": "error", "error": str(exc)}), 500
-
-
-
-
-# ---------------------------------------------------------------------------
-# Local Model Library: EasyEDA/LCSC footprints, TI SPICE, Vendor STEP CAD
-# ---------------------------------------------------------------------------
-def _library_root() -> str:
-    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "library"))
-
-
-@app.route("/api/library/index", methods=["GET"])
-async def api_library_index():
-    """List indexed STEP models, TI/vendor SPICE files, and EasyEDA/LCSC footprints."""
-    try:
-        from pathlib import Path as _Path
-        from src.core.model_library import scan_library
-        data = scan_library(_Path(_library_root()))
-        return jsonify({"status": "success", **data})
-    except Exception as exc:
-        return jsonify({"status": "error", "error": str(exc)}), 500
-
-
-@app.route("/api/library/spawn_step", methods=["POST"])
-async def api_library_spawn_step():
-    """Load a downloaded vendor STEP/IGES file from library/step/ into the 3D DAG."""
-    try:
-        payload = await request.get_json(silent=True) or {}
-        filename = os.path.basename(str(payload.get("file") or "").strip())
-        if not filename:
-            return jsonify({"status": "error", "error": "file is required."}), 422
-        full_path = os.path.join(_library_root(), "step", filename)
-        if not os.path.isfile(full_path):
-            return jsonify({"status": "error", "error": f"STEP file not found in library/step/: {filename}"}), 404
-        from src.importers.occt_importer import OCCTImporter
-        imp = OCCTImporter().load(full_path)
-        name = os.path.splitext(filename)[0]
-        created = cad_document.add_part(
-            name=name,
-            dimensions_mm=imp.dimensions_mm,
-            volume_cm3=imp.volume_cm3,
-            surface_area_cm2=imp.surface_area_cm2,
-            mesh_type="imported_mesh",
-            params={"source_library_step": filename, "cad_model": full_path},
-        )
-        created.mesh_vertices = imp.vertices
-        created.mesh_indices = imp.indices
-        cad_document.mutate_sequence()
-        v, idx = cad_document.get_combined_geometry()
-        await stream_server.broadcast_geometry(v, idx)
-        return jsonify(_document_response(part_id=created.part_id, message=f"Imported {filename} into 3D DAG & viewport."))
-    except Exception as exc:
-        return jsonify({"status": "error", "error": str(exc)}), 500
 
 
 if __name__ == "__main__":

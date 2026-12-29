@@ -61,10 +61,10 @@ export class PCBWorkbench {
     else if(a==='route'){this.tool='route';this.pendingPad=null;this.message='Select a pad, then its destination pad to add a copper segment.';}
     else if(a==='via'){this.tool='via';this.message='Click the board to place a through via.';}
     else if(a==='undo'){if(this.state.traces.length)this.state.traces.pop();else if(this.state.components.length)this.state.components.pop();this.message='Removed the last trace or component.';}
-    else if(a==='export3d'){this._exportTo3DDAG();return;}
     else if(a==='clear'){this.state.components=[];this.state.traces=[];this.state.vias=[];this.pendingPad=null;this.message='Board placement and routing cleared.';}
     else if(a==='drc'){const report=this._drc();this.message=report.length?`${report.length} design check warning(s): ${report.slice(0,3).join(' · ')}`:'Basic board checks passed. This is not a full IPC/manufacturer DRC.';}
     else if(a==='export')return this._exportBundle();
+    else if(a==='inject3d')return this._inject3dAssembly();
     else if(a==='autoroute'){this.message='Experimental auto-route is not enabled yet: a netlist-aware, obstacle-avoiding autorouter is a separate implementation milestone. Use manual pad-to-pad routing for now.';}
     this._save();this.render();
   }
@@ -143,6 +143,41 @@ export class PCBWorkbench {
   _bom(){const counts={};for(const c of this.state.components)counts[c.part]=(counts[c.part]||0)+1;return 'Designator,Footprint,Quantity\n'+Object.entries(counts).map(([part,n])=>`${this.state.components.filter(c=>c.part===part).map(c=>c.ref).join(' ' )},${part},${n}`).join('\n')+'\n';}
   _placement(){return 'Designator,Footprint,X_mm,Y_mm,Rotation,Side\n'+this.state.components.map(c=>`${c.ref},${c.part},${c.x.toFixed(4)},${c.y.toFixed(4)},${c.rotation||0},Top`).join('\n')+'\n';}
 
+  async _inject3dAssembly(){
+    const basePath = window.location.pathname.endsWith('/')
+      ? window.location.pathname.slice(0, -1)
+      : window.location.pathname.replace(/\/index\.html$/, '');
+    this.message = 'Injecting PCB 3D assembly into viewport DAG…';
+    this.render();
+    try {
+      const resp = await fetch(`${basePath}/api/command`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json','Accept':'application/json'},
+        body: JSON.stringify({
+          command: 'PCB_INJECT_ASSEMBLY',
+          params: {
+            width_mm: this.state.width,
+            height_mm: this.state.height,
+            thickness_mm: this.state.thickness,
+            soldermask: 'Green',
+            components: this.state.components.map(c => ({ ref: c.ref, part: c.part, x: c.x, y: c.y })),
+            vias: this.state.vias,
+            traces: this.state.traces,
+          }
+        })
+      });
+      const data = await resp.json().catch(() => ({status:'error', error:`HTTP ${resp.status}`}));
+      if (!resp.ok || data.status === 'error') throw new Error(data.error || `HTTP ${resp.status}`);
+      if (typeof window.gp3dApplyCommandResponse === 'function') {
+        window.gp3dApplyCommandResponse(data);
+      }
+      this.message = data.message || `Injected PCB assembly (${(data.created_part_ids || []).length} DAG objects).`;
+    } catch (err) {
+      this.message = `3D injection failed: ${err.message}`;
+    }
+    this.render();
+  }
+
   async _exportBundle(){const drc=this._drc();if(drc.length){this.message=`Export blocked by ${drc.length} basic board check(s): ${drc[0]}`;this.render();return;}const files={
     'Gerber/F_Cu.gbr':this._makeCopperGerber(),
     'Gerber/Edge_Cuts.gbr':this._makeOutlineGerber(),
@@ -153,46 +188,13 @@ export class PCBWorkbench {
     'Documents/Fabrication_Notes.txt':`Board: ${this.state.width} x ${this.state.height} mm\nFinished thickness target: ${this.state.thickness} mm\nCopper weight target: ${this.state.copperOz} oz per copper layer\nMinimum trace width target: ${this.state.minTrace} mm\nMinimum clearance target: ${this.state.clearance} mm\nThis starter export contains top copper, outline, top mask, PTH drill, BOM and placement. Validate in a production PCB CAD tool and with your fabricator before manufacture.\n`
   };const blob=this._zipStore(files);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='GeoParametric3D_PCB_Manufacturing_Starter.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);this.message=`Exported ${Object.keys(files).length} manufacturing/document files. Review the fabrication notes: this is a starter output, not a certified production release.`;this.render();}
 
-
-  async _exportTo3DDAG(){
-    try{
-      this.message='Exporting FR-4 PCB substrate to 3D DAG & viewport…';
-      this.render();
-      const basePath = window.location.pathname.startsWith('/cad') ? '/cad' : '';
-      const resp = await fetch(`${basePath}/api/toolbar/execute`, {
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          command:'PCB_CREATE',
-          params:{
-            kind:'FR-4 Board',
-            width_mm:Number(this.state.width)||100,
-            height_mm:Number(this.state.height)||80,
-            thickness_mm:Number(this.state.thickness)||1.6,
-            soldermask:'Green',
-            pcb_components:this.state.components.length,
-            pcb_traces:this.state.traces.length,
-            pcb_vias:this.state.vias.length,
-          }
-        })
-      });
-      const data = await resp.json();
-      if(!resp.ok || data.status==='error') throw new Error(data.error||`HTTP ${resp.status}`);
-      window.dispatchEvent(new CustomEvent('gp3d:sync-document',{detail:data}));
-      this.message=`Exported ${this.state.width}×${this.state.height}×${this.state.thickness} mm PCB (${this.state.components.length} parts, ${this.state.traces.length} traces) into the 3D DAG & viewport.`;
-    }catch(e){
-      this.message=`3D DAG export failed: ${e.message}`;
-    }
-    this.render();
-  }
-
   _zipStore(files){const enc=new TextEncoder(),entries=[],local=[];let offset=0;const crc=(bytes)=>{let c=0xffffffff;for(const b of bytes){c^=b;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return(c^0xffffffff)>>>0;};const u16=(n)=>[n&255,(n>>>8)&255],u32=(n)=>[n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255];for(const [name,content] of Object.entries(files)){const n=enc.encode(name),data=enc.encode(content),sum=crc(data),head=new Uint8Array([...u32(0x04034b50),...u16(20),...u16(0x0800),...u16(0),...u16(0),...u16(0),...u32(sum),...u32(data.length),...u32(data.length),...u16(n.length),...u16(0),...n]);local.push(head,data);entries.push({n,data,sum,offset});offset+=head.length+data.length;}const central=[];let centralSize=0;for(const e of entries){const h=new Uint8Array([...u32(0x02014b50),...u16(20),...u16(20),...u16(0x0800),...u16(0),...u16(0),...u16(0),...u32(e.sum),...u32(e.data.length),...u32(e.data.length),...u16(e.n.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(e.offset),...e.n]);central.push(h);centralSize+=h.length;}const end=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(entries.length),...u16(entries.length),...u32(centralSize),...u32(offset),...u16(0)]);return new Blob([...local,...central,end],{type:'application/zip'});}
 
   render(){if(!this.root)return;const categories=[...new Set(this.parts.map(p=>p.category))];const selected=this.parts.find(p=>p.id===this.selectedPart);this.root.innerHTML=`
     <style>
       .pcb-shell{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:10px;align-items:start}.pcb-stage{background:#10231d;border:1px solid #526b60;border-radius:8px;padding:7px;overflow:auto;min-width:0}.pcb-canvas{display:block;width:100%;min-width:520px;height:auto;cursor:crosshair}.pcb-side{display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 290px);overflow:auto}.pcb-tools{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px}.pcb-tools button,.pcb-side button{background:#263445;color:#e5edf5;border:1px solid #536579;border-radius:5px;padding:6px 8px;font-size:10px;cursor:pointer}.pcb-tools button.active,.pcb-part.active{background:#075985;border-color:#38bdf8}.pcb-settings{display:grid;grid-template-columns:1fr 1fr;gap:6px}.pcb-settings label{font-size:9px;color:var(--text-muted);display:flex;flex-direction:column;gap:3px}.pcb-settings input,.pcb-side input{min-width:0;width:100%;background:#17212b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:5px;font-size:10px}.pcb-part{display:flex;flex-direction:column;gap:3px;text-align:left;width:100%;margin:3px 0}.pcb-part small{color:#aebdca;font-size:9px}.pcb-section{border:1px solid var(--border-panel);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px}.pcb-section b{font-size:10px}.pcb-message{font-size:10px;color:var(--text-muted);line-height:1.45}.pcb-import{font-size:9px;color:var(--text-muted);border-top:1px solid var(--border-panel);padding-top:5px}.pcb-warning{font-size:9px;line-height:1.4;color:#fbbf24}.pcb-side input[type=file]{font-size:9px}@media(max-width:900px){.pcb-shell{grid-template-columns:1fr}.pcb-side{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-height:none}}
     </style>
-    <div class="pcb-tools"><button data-pcb-action="place" class="${this.tool==='place'?'active':''}">Place</button><button data-pcb-action="route" class="${this.tool==='route'?'active':''}">Route pads</button><button data-pcb-action="via" class="${this.tool==='via'?'active':''}">Via</button><button data-pcb-action="autoroute">Auto-route</button><button data-pcb-action="undo">Undo</button><button data-pcb-action="drc">Basic DRC</button><button data-pcb-action="export3d" style="background:#0369a1;border-color:#38bdf8;color:#fff;font-weight:600;">Export 3D to DAG &amp; Viewport</button><button data-pcb-action="export">Export manufacturing ZIP</button></div>
+    <div class="pcb-tools"><button data-pcb-action="place" class="${this.tool==='place'?'active':''}">Place</button><button data-pcb-action="route" class="${this.tool==='route'?'active':''}">Route pads</button><button data-pcb-action="via" class="${this.tool==='via'?'active':''}">Via</button><button data-pcb-action="autoroute">Auto-route</button><button data-pcb-action="undo">Undo</button><button data-pcb-action="drc">Basic DRC</button><button data-pcb-action="export">Export manufacturing ZIP</button><button data-pcb-action="inject3d" style="background:#0f766e;border-color:#2dd4bf;color:#f0fdfa">Inject 3D Assembly</button></div>
     <div class="pcb-shell"><div class="pcb-stage">${this._renderBoard()}</div><aside class="pcb-side">
       <section class="pcb-section"><b>Board & stackup</b><div class="pcb-settings">
         <label>Width (mm)<input type="number" min="10" max="500" step="1" data-pcb-setting="width" value="${this.state.width}"></label>

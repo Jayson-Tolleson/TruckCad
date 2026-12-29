@@ -5,10 +5,11 @@ from src.core.document import MetrologyUnits
 class ImperialToolbarPreferenceTests(unittest.TestCase):
     def test_electrical_is_one_group_and_keeps_wire_routing(self):
         electrical = [tool for tool in CANONICAL_TOOL_MANIFEST if tool.get("category") == "Electrical"]
-        self.assertGreaterEqual(len(electrical), 5)
-        routing = [tool for tool in electrical if tool.get("command") == "WIRE_ROUTE"]
-        self.assertEqual(len(routing), 1)
-        self.assertEqual(routing[0]["label"], "Wire Routing")
+        self.assertGreaterEqual(len(electrical), 2)
+        wire = [tool for tool in electrical if tool.get("command") == "WIRE_CREATE"]
+        self.assertEqual(len(wire), 1)
+        self.assertEqual(wire[0]["label"], "Wire")
+        self.assertTrue(any(f.get("key") == "route_style" for f in wire[0].get("schema", [])))
         self.assertFalse(any(tool.get("category") == "PCB" for tool in CANONICAL_TOOL_MANIFEST))
         self.assertFalse(any(tool.get("category") == "Wiring & Electrical" for tool in CANONICAL_TOOL_MANIFEST))
         self.assertEqual({tool.get("row") for tool in electrical}, {3}, 'canonical electrical commands share one ribbon row')

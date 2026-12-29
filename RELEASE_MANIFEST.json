@@ -1,0 +1,917 @@
+{
+  "product": "GeoParametric3D + TruckCAD vNext",
+  "version": "vNext-2026.12.28.1",
+  "release_type": "production-candidate",
+  "built_utc": "2026-12-28T22:53:14.742456+00:00",
+  "source_baseline_archive": "GeoParametric3D-clean.zip",
+  "source_baseline_sha256": "b5763589d45a6834d2ffd550fe68e51d89037a2ef8860b1fd5f4fde8817687d8",
+  "source_note": "Phase 10 full source archive; all baseline paths preserved; see docs/PRODUCTION_TEST_REPORT.md",
+  "file_count": 181,
+  "files": [
+    {
+      "path": ".gitignore",
+      "size_bytes": 655,
+      "sha256": "688337961a20c46d1ea36b776af0ec568351b2ea9141797e0ae5fd9a0e824ca7"
+    },
+    {
+      "path": "BASELINE_SOURCE.txt",
+      "size_bytes": 63,
+      "sha256": "27416679cc9cae877c2ba8e8a83cc8397205047b0533ab2b0dc4a1fe8953721a"
+    },
+    {
+      "path": "BASELINE_SOURCE_SHA256.txt",
+      "size_bytes": 224,
+      "sha256": "7af928d6e1c53734ab6188e83b4ddae2b9ce21874b7f97287381c8f1ae63af98"
+    },
+    {
+      "path": "PATCH_NOTES_SESSION_UPLOAD_CSNAP.md",
+      "size_bytes": 3382,
+      "sha256": "31c214e268d368d51318b5997d619d52843f06f92a60cb93e8dd7742885145c3"
+    },
+    {
+      "path": "README.md",
+      "size_bytes": 5238,
+      "sha256": "2ef4518681b648d838f37d2ca4937a78626ac4c363b93480c1449156f4d5134f"
+    },
+    {
+      "path": "README_COMPONENT_LIBRARY_V1.md",
+      "size_bytes": 2681,
+      "sha256": "804cf59270fa2ae5ba7c0bfe78f78157125400825da548e23ba3b833401b4971"
+    },
+    {
+      "path": "README_DEPLOY.txt",
+      "size_bytes": 765,
+      "sha256": "cc415f82ea88d657a4a3e9fccfaaf46dc2fbf63e2b6273d0ba1eea2fdcd0b79b"
+    },
+    {
+      "path": "README_EWORKBENCH_V1.md",
+      "size_bytes": 3428,
+      "sha256": "d43e6a375542ec058e042cd676c606c159d7b417906e4b301087a1647d587037"
+    },
+    {
+      "path": "README_GUI_UNIFICATION.md",
+      "size_bytes": 1469,
+      "sha256": "81ac83174f3d4b9ed06e9451cbde559c619935d0a334a012b6f5b8969ffa3e20"
+    },
+    {
+      "path": "README_GUI_UNIFICATION_PHASE_4.md",
+      "size_bytes": 777,
+      "sha256": "cabcad366e167b5059583a2f8ee7b9c1ee51fa12be86aa98e3f687689b667b6d"
+    },
+    {
+      "path": "README_PHASE10_CAD_INTERACTION_PATCH.md",
+      "size_bytes": 973,
+      "sha256": "5966b76f656d19130f3351f72fa23d88e3f0553972fb9170e8ff79884f70dd77"
+    },
+    {
+      "path": "README_PHASE10_IMPERIAL_SURFACES_ELECTRICAL.md",
+      "size_bytes": 999,
+      "sha256": "c6de787973ee45add82ff3035866c2769906bcfd49465964857e291e70e05e37"
+    },
+    {
+      "path": "README_TRUCKCAD_V1.md",
+      "size_bytes": 1692,
+      "sha256": "abb83596ef6dfd73a3e6269eee4b5839cda3a3970317802ba273468cdb740535"
+    },
+    {
+      "path": "README_TRUCKCAD_V1_1.md",
+      "size_bytes": 1058,
+      "sha256": "40532c5648756db488ef57604dc8163760c6b8f2811a8393aef1db7f6c25e871"
+    },
+    {
+      "path": "VERSION",
+      "size_bytes": 19,
+      "sha256": "2675ba3b581d2be1ef9c1aedbb790c271f2b5db97a84d34d73d2887c3d8afb3d"
+    },
+    {
+      "path": "data/electrical/catalog.json",
+      "size_bytes": 1265,
+      "sha256": "f248249ea1d26d78e50049f872a1bee239ae8eb6fb75db29d2ca1d11af6ed9df"
+    },
+    {
+      "path": "data/electrical/part_record.schema.json",
+      "size_bytes": 1277,
+      "sha256": "ee5a5584384081e22d0c2ef1f86d66f779f86f25e30d9d83104400aa5bbdfd73"
+    },
+    {
+      "path": "data/electrical/schematic_symbols.json",
+      "size_bytes": 1731,
+      "sha256": "46b8c9dfd49cc18b8348125db8cd66c1bd5ada1b8de938a2c508989b7114b190"
+    },
+    {
+      "path": "data/paper.md",
+      "size_bytes": 19148,
+      "sha256": "52d84f7bf4c62eb53eb31a49a956cb31ebed46485108d1c37283a7b377c893cc"
+    },
+    {
+      "path": "deliverables/TruckCAD_HM290_NP205_AWD_BOM_v9_1.json",
+      "size_bytes": 12509,
+      "sha256": "47c70966c9fa89e3fa663569e38bef2f3e0c285fb220deea1ca2bb9ea720c3b7"
+    },
+    {
+      "path": "deliverables/TruckCAD_HM290_NP205_BOM_v9_1.json",
+      "size_bytes": 52047,
+      "sha256": "053d1dbab3ad9551a92c22cc79be7410c1326a07059fcadc4e0ce32b3b68cabf"
+    },
+    {
+      "path": "deliverables/TruckCAD_HM290_NP205_Full_Drivetrain_v9_1.step",
+      "size_bytes": 7104657,
+      "sha256": "3c1b87bcf3a0e3d22915641f6dc6577775d8f44d4dd65ee8f6bbe98ed30aae2a"
+    },
+    {
+      "path": "deliverables/TruckCAD_Prismatic_Module_4S_Envelope.step",
+      "size_bytes": 59818,
+      "sha256": "27be5b7d5a81844b9113a81819b44c7fe57270ef0dceafffff96ab1dd3f943d6"
+    },
+    {
+      "path": "docs/COMPONENT_LIBRARY_V1.md",
+      "size_bytes": 2471,
+      "sha256": "34ea2189f0fc65f1bed7d7ae39a9b4e148033b4f8edfdb7d4058cb7d7cde5710"
+    },
+    {
+      "path": "docs/EWORKBENCH_BREADBOARD_PCB_V1.md",
+      "size_bytes": 4248,
+      "sha256": "6f32a179529d4a77ffe32bf7624cc952571796fcfc6f8f55ace690462328ff67"
+    },
+    {
+      "path": "docs/EWORKBENCH_BREADBOARD_PCB_V1_INSTALL.md",
+      "size_bytes": 1854,
+      "sha256": "e541265dbbe1ff6e541cacfc38ca20d6f49ce0004405dbb0a64a0e9ddf2921d8"
+    },
+    {
+      "path": "docs/EWORKBENCH_V1_CHANGELOG.md",
+      "size_bytes": 2481,
+      "sha256": "0757f11352773270d1dfdda47ac6ed16fe062afe5120d1f747f1cb422eb04c86"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_1.md",
+      "size_bytes": 2036,
+      "sha256": "a18787e0dd1b83d82dcda9b175cc5dbe2972552c552bd4c7c90d125ec2093d8b"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_10_GHOST_PLANE_COMMIT.md",
+      "size_bytes": 2017,
+      "sha256": "f6266acf712f005a6e5ce268df84c065bfc47d19a606687b578d95c547eb5545"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_2.md",
+      "size_bytes": 5084,
+      "sha256": "881c7300af3f2eced2a9a7f994defca9740b9b9127b55654a12f0af01e97a5d4"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_3.md",
+      "size_bytes": 5220,
+      "sha256": "c7e1572075e193c4071524cc5cc563cc960b8aac27b8d6913f7179fb74c67c3e"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_4_BND_COMPATIBILITY.md",
+      "size_bytes": 1498,
+      "sha256": "f8d5d8b2cb57a1fd5b9d7b631276a8d7ad0654a64d40a269e37c1f98f1ee0cc7"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_5_SKETCH_AND_FEATURE_REPAIRS.md",
+      "size_bytes": 6874,
+      "sha256": "f4a77200b3b00b2df042045712851b0e4ad885f55781778a19edf1ced487f795"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_6_EXTRUDE_COMMIT_LIFECYCLE.md",
+      "size_bytes": 4435,
+      "sha256": "f22c5591f0aaeba3f6a93d258b205226bcdfdb25eb3bf344b69e23a6e929fad9"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_7_LIVE_SKETCH_DAG_LIFECYCLE.md",
+      "size_bytes": 5226,
+      "sha256": "10c06e0e5f373092ff282b262d1e768a2f1633d27efd46de5ef30d12c7d001e7"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_8_SKETCH_COMMIT_ACTION_PANE.md",
+      "size_bytes": 2775,
+      "sha256": "2fb29019fcd97939686ba4a71358e6bba6750f206b5863bf9016138561f6b565"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_9_SKETCH_TWO_STAGE_COMMIT.md",
+      "size_bytes": 2017,
+      "sha256": "f6266acf712f005a6e5ce268df84c065bfc47d19a606687b578d95c547eb5545"
+    },
+    {
+      "path": "docs/GUI_UNIFICATION_PHASE_9_SKETCH_TWO_STAGE_COMMIT_SUPERSEDED.md",
+      "size_bytes": 2307,
+      "sha256": "490e5eca5fc928fc859bde02f89ee5f51ab79734434ec40ff9943945eaf709fd"
+    },
+    {
+      "path": "docs/PATCH_TRUCKCAD_V1.md",
+      "size_bytes": 1048,
+      "sha256": "94af451934d0cfdb5d28a863724fcdd7938e2f277436ec886a41b45f5825ddec"
+    },
+    {
+      "path": "docs/PHASE10_ASSEMBLY_STARTUP_RECORDER_COMMIT_REPAIR.md",
+      "size_bytes": 5190,
+      "sha256": "5b30966da8067fd032c68f5036087975adbcfe20265825da3c1f5763f10c6320"
+    },
+    {
+      "path": "docs/PHASE10_COPY_PASTE_SELECTION_MANAGER.md",
+      "size_bytes": 5611,
+      "sha256": "58410534277ae04261e4c598dee439efe448b191b68797c27e348bca73772c3e"
+    },
+    {
+      "path": "docs/PHASE10_IMPERIAL_SURFACES_ELECTRICAL_UNIFICATION.md",
+      "size_bytes": 4185,
+      "sha256": "e86ddde8091aac6b07efd3a4f799d91b9c10ad6676bbb1faf426b3f8043493b0"
+    },
+    {
+      "path": "docs/POCKET_TOPOLOGY_FILLET_SELECTION_REPAIR.md",
+      "size_bytes": 3220,
+      "sha256": "cf61ec9da494a32d90a0ba576a170ade6a4cb916b7b66438d0bbb8057bc46776"
+    },
+    {
+      "path": "docs/PRODUCTION_TEST_REPORT.md",
+      "size_bytes": 2750,
+      "sha256": "5f0006a48576355528c84e45c4772096d9453999fd7b21baa75f7e58f9ae81a0"
+    },
+    {
+      "path": "docs/README_UNIFIED_V19_BASELINE.md",
+      "size_bytes": 10020,
+      "sha256": "5bdfc526808fff451bd36b7b09f9cecfa648161eb524b619a4e80292bed04201"
+    },
+    {
+      "path": "docs/REFERENCE_DRIVETRAIN_BUILD_LOG.txt",
+      "size_bytes": 1041,
+      "sha256": "61654d1cf691c943076a8d85eb177bd09f15a64350f3f2b381769273cf133bb6"
+    },
+    {
+      "path": "docs/REFERENCE_DRIVETRAIN_BUILD_RESULTS.md",
+      "size_bytes": 2356,
+      "sha256": "f50149851e5a553a84eae0924d08e1995e1ff78cbc3f39b037d4271c48a0bc64"
+    },
+    {
+      "path": "docs/TRUCKCAD_V1_1_CHANGELOG.md",
+      "size_bytes": 806,
+      "sha256": "255abf9051675a95a9a07512d06c5ae08ec929e19bbe9b80aeef8e5483a6fc18"
+    },
+    {
+      "path": "docs/TRUCKCAD_WORKSPACE.md",
+      "size_bytes": 7250,
+      "sha256": "0f394316bb662a44aed4b5883be3b3c8d8df5790631cf48533051b33dc32f3e3"
+    },
+    {
+      "path": "docs/button_manifest_v1_14.json",
+      "size_bytes": 30746,
+      "sha256": "c6d9456684ad6cecf1f3f33d9e0eab4b6a28e1f3eb16f0d5a886cf42115a44c2"
+    },
+    {
+      "path": "projects/TruckCAD_GM_4x4_Starter.truckcad",
+      "size_bytes": 2067036,
+      "sha256": "8f4a75603cb6354ea2fc6f46e09f01a89cc1a3cb9182c23115d461f65de181a7"
+    },
+    {
+      "path": "reports/reference_drivetrain_inspection.json",
+      "size_bytes": 667,
+      "sha256": "90bd9f85e5e0055889ddd98821398f445b5e1d47e0cec52e426979c6f504f4ff"
+    },
+    {
+      "path": "requirements-cadquery-worker.txt",
+      "size_bytes": 104,
+      "sha256": "7bc5106fb998041870cf61c3a98cc1f0bd86a7509f94ea143a060d13596487d0"
+    },
+    {
+      "path": "requirements-truckcad.txt",
+      "size_bytes": 278,
+      "sha256": "ef01222b20b2c556627730c9f92a1b2dfa723116c8d492704d69aa7e8171a722"
+    },
+    {
+      "path": "scripts/build_prismatic_module.py",
+      "size_bytes": 1067,
+      "sha256": "fb4a958f1e9059f736504add8849450c2ddf89b882622b706b5425d419bf9113"
+    },
+    {
+      "path": "scripts/check_cad_worker.sh",
+      "size_bytes": 642,
+      "sha256": "26fd16650e7e30ab4ee6cec164fc83d506216c7ee512bc14923fd9b5391062b7"
+    },
+    {
+      "path": "scripts/check_runtime.py",
+      "size_bytes": 1226,
+      "sha256": "1131721048a98837776bcc536428c13fc3d74ab7e217ad1087e6f1d8b0892dea"
+    },
+    {
+      "path": "scripts/check_runtime.sh",
+      "size_bytes": 444,
+      "sha256": "ddb31c1998ab2adbf905019ffd3aba0ab5ee837b02dbc28fcfa49873aee3804d"
+    },
+    {
+      "path": "scripts/install.sh",
+      "size_bytes": 7470,
+      "sha256": "890dba25b789ca5d58dc53741514d19fa99eda476376f40874803a72e7f14ad8"
+    },
+    {
+      "path": "scripts/install_component_library_overlay.sh",
+      "size_bytes": 3454,
+      "sha256": "409bddf871347e37870db95a1934f7aec0d2916b858ae732c51daff6f77adaf2"
+    },
+    {
+      "path": "scripts/install_vnext.sh",
+      "size_bytes": 1579,
+      "sha256": "0ef03bde01ba73a3da576e818a38cf90f95a1a8995d02fbfe88b5c435bb2d882"
+    },
+    {
+      "path": "scripts/run_vnext_preview.sh",
+      "size_bytes": 707,
+      "sha256": "d745b027ece9225662b50a06808b29f40e99de22e57d9f95bc79cff7604f24b0"
+    },
+    {
+      "path": "scripts/test_assembly_startup_recorder_commit.mjs",
+      "size_bytes": 4950,
+      "sha256": "b0fedfaacc3b078c819bad5424098b8c92c4ab3c27bc7425f2ec6c3df102469c"
+    },
+    {
+      "path": "scripts/test_clipboard_copy_paste.mjs",
+      "size_bytes": 1642,
+      "sha256": "a7cdfcc8e29bf026ce62bdd434e7503e7b8136a29950c7abe0183bda4970f20f"
+    },
+    {
+      "path": "scripts/test_contextual_pane_host.mjs",
+      "size_bytes": 3101,
+      "sha256": "cec8462b8b8fe3522a8fa594c7da3c10a9f79448e1a00c064a9970f1c885bc2d"
+    },
+    {
+      "path": "scripts/test_feature_command_workflow.mjs",
+      "size_bytes": 4299,
+      "sha256": "5028ed31bb08f66f83d6c4f9372ffbba02aa4771e998d000fd0fecbae4722b80"
+    },
+    {
+      "path": "scripts/test_frontend_workbenches.mjs",
+      "size_bytes": 3881,
+      "sha256": "b79c2b890157c2f1a3b0dfc5bcde4b0a28fc3c8e8f69653f024903e878159ed5"
+    },
+    {
+      "path": "scripts/test_requested_ui_polish.mjs",
+      "size_bytes": 3592,
+      "sha256": "0f3ffa687c6ad496bb9d33f5e63b43fe493a2c1c541620cfc6204ef59ff17b2e"
+    },
+    {
+      "path": "scripts/test_selection_manager_marquee.mjs",
+      "size_bytes": 5151,
+      "sha256": "58580648395efff4074ca9ff210485d590c19103eaf08b0343ed76c7593d18f8"
+    },
+    {
+      "path": "scripts/test_sketch_commit_action_pane.mjs",
+      "size_bytes": 2804,
+      "sha256": "64da8b35ed34028cd242a357e33e2f3f66501df6cd8b41486d6d2d73ea57b683"
+    },
+    {
+      "path": "scripts/test_sketch_dag_pocket.mjs",
+      "size_bytes": 2851,
+      "sha256": "2ecb351fc3d4be583dcad63fbada4ad1aeb6da62a14ca16459f859d35c4a1726"
+    },
+    {
+      "path": "scripts/test_sketch_live_dag_lifecycle.mjs",
+      "size_bytes": 1521,
+      "sha256": "bd0979d856c5acf1fd4de8444d9a3707246df6fc5ae7782fce669ee52ec5fde4"
+    },
+    {
+      "path": "scripts/test_sketch_plane_workflow.mjs",
+      "size_bytes": 1800,
+      "sha256": "1d00f0125c3e27fe8c73534291f4f669f83d697db3f316cea9417ed0e47834d8"
+    },
+    {
+      "path": "scripts/test_unit_preferences.mjs",
+      "size_bytes": 1512,
+      "sha256": "f4df71398bc78d13461d624b7350ba69e516f691783dcaca75aee0a51b37cfd4"
+    },
+    {
+      "path": "scripts/verify_distribution.py",
+      "size_bytes": 13604,
+      "sha256": "90bb0a30a884e5078c64f640b1138c3d8bc4113e0deee193e3b7c4a2d18726f3"
+    },
+    {
+      "path": "src/client/index.html",
+      "size_bytes": 275485,
+      "sha256": "517184a4ad5b18f6e0968de65c6fb40a47df83405359e70155c891984a8ba9c7"
+    },
+    {
+      "path": "src/client/js/action_pane_ui.js",
+      "size_bytes": 34290,
+      "sha256": "dc0a5d3e803ca0cdae002d0762d50e3c6f1185caed35c0d6be10470152a744a2"
+    },
+    {
+      "path": "src/client/js/assembly_joint_system.js",
+      "size_bytes": 11505,
+      "sha256": "ec041ccbea47364ca3ec2bc6355223ab26b8121647d127fa514763c7fa960cec"
+    },
+    {
+      "path": "src/client/js/assembly_tree.js",
+      "size_bytes": 23657,
+      "sha256": "93ca275392ff205320bb8e96996c7800cf48a0172022532a5818e1c3c9f03c17"
+    },
+    {
+      "path": "src/client/js/breadboard_lab.js",
+      "size_bytes": 28214,
+      "sha256": "2a4714e85c1acd5db3ea14bdf7d689c2aa1e0efd8a82b61a3035e4080df08499"
+    },
+    {
+      "path": "src/client/js/component_library_ui.js",
+      "size_bytes": 19155,
+      "sha256": "d67b2ab2427789865b4ed7fbe194e720282f8bd2c423e22cf1b0e2e90e603d31"
+    },
+    {
+      "path": "src/client/js/contextual_pane_host.js",
+      "size_bytes": 7654,
+      "sha256": "ed4444c8c0f253056629993a7d52791fc1ec585282af3fa0ca8fb3f23ac8f075"
+    },
+    {
+      "path": "src/client/js/electrical_workbench.js",
+      "size_bytes": 31181,
+      "sha256": "7a46ffe9a2bb2893ee6e45fe8dbcd9b9b99d1fd415c0f56bb8c306da5b2f3393"
+    },
+    {
+      "path": "src/client/js/file_io.js",
+      "size_bytes": 2605,
+      "sha256": "d57f2f0c7f86662ded05b6484d407c8675985fbfb2fe8950c2ead0eb445da1e7"
+    },
+    {
+      "path": "src/client/js/geometry_exporter.js",
+      "size_bytes": 7712,
+      "sha256": "be5d9884a052a7970ae2d013ccac58b2f57bbb99239984ebedadd823748ff01f"
+    },
+    {
+      "path": "src/client/js/input_controller.js",
+      "size_bytes": 42307,
+      "sha256": "14f72cc75d3e715fe6348f0927ac91ce4ae53c1673f2cc08313b78e858a74ddb"
+    },
+    {
+      "path": "src/client/js/matrix.js",
+      "size_bytes": 7407,
+      "sha256": "8cd8d9224995fe35656863ffafa962b310af0ce0d8b5728313731d2478cb9c96"
+    },
+    {
+      "path": "src/client/js/pcb_workbench.js",
+      "size_bytes": 27163,
+      "sha256": "9abb9169b6297cddb54573705a8bea08938e8dd1ef17f1530c24e6ee63303a2b"
+    },
+    {
+      "path": "src/client/js/properties_ui.js",
+      "size_bytes": 13486,
+      "sha256": "02f97ff33952b6b6a86ce64aa8d97271c29f73355e223f9ee653bddbe4558d0c"
+    },
+    {
+      "path": "src/client/js/snap_overlay.js",
+      "size_bytes": 6526,
+      "sha256": "837d012dd5f1caa3c7af7a28bc6a384a7b58feebb63aea8edb1569aa9d4da2d5"
+    },
+    {
+      "path": "src/client/js/stream_parser.js",
+      "size_bytes": 8719,
+      "sha256": "150f109d544191a89f2ae4e9a0c2c45307b7deea4af3b3339851b1bc8e616803"
+    },
+    {
+      "path": "src/client/js/toolbar_ui.js",
+      "size_bytes": 17708,
+      "sha256": "93546141e9e186285941684d2780be4a193577e3ef3ab5929907d65efaab1abc"
+    },
+    {
+      "path": "src/client/js/trackball_gizmo.js",
+      "size_bytes": 6553,
+      "sha256": "5205c03ec0a43ad31abc49b6475ab871bdab28fadf7b4a016508de3bd1a8ea44"
+    },
+    {
+      "path": "src/client/js/truckcad_ui.js",
+      "size_bytes": 58832,
+      "sha256": "db529cafa392e99c3ac1c282b7c32bbd403aeb356cfe211258b3b113ee98be60"
+    },
+    {
+      "path": "src/client/js/unit_preferences.js",
+      "size_bytes": 2035,
+      "sha256": "3abe6ffb609d98415d5a683d87313b36d53b9a102e474e52eea3a335af4aca96"
+    },
+    {
+      "path": "src/client/js/upload_panel.js",
+      "size_bytes": 18429,
+      "sha256": "b226a95bba3b5934daf5671f9d7eb66c4546378cde98609504de6d1a6da9418a"
+    },
+    {
+      "path": "src/client/js/viewcube.js",
+      "size_bytes": 4377,
+      "sha256": "54861c9291225d0c0fd8eba8c1ecb8cf89175c3805dee074497609fa153e2aab"
+    },
+    {
+      "path": "src/component_library/__init__.py",
+      "size_bytes": 361,
+      "sha256": "f794e2445a84dd29d130fbd63bd27a65101056ffff9f9b1418871cea80049dec"
+    },
+    {
+      "path": "src/component_library/repository.py",
+      "size_bytes": 14029,
+      "sha256": "45b9509922aaed71dc5ffb4226a7cc43ab76e4ed4fd88bd3a621377bf89f8ace"
+    },
+    {
+      "path": "src/component_library/routes.py",
+      "size_bytes": 2571,
+      "sha256": "e7432b1d782ea08b67da9f5ce4d163eac9ed8d00751101325fd3c7cb14f63205"
+    },
+    {
+      "path": "src/config.py",
+      "size_bytes": 3948,
+      "sha256": "328b8344a7c315d5d28450a506be41fd0b188a03024cd2840e0af53a0e69eeb6"
+    },
+    {
+      "path": "src/core/__init__.py",
+      "size_bytes": 2061,
+      "sha256": "64a8436d296735f4b9606b2c94dfc4009484ca115e4cdee598fcc3f07b18586b"
+    },
+    {
+      "path": "src/core/assembly_joints.py",
+      "size_bytes": 8610,
+      "sha256": "9daba18692314669cd81c37e8fc0af72aa98acfb97c0955110b3b539c272ebb0"
+    },
+    {
+      "path": "src/core/document.py",
+      "size_bytes": 31290,
+      "sha256": "4d7ba50d2273edc509ed02c4e4c03b5298f6df0ff4e58a50233f5f98a14a8f29"
+    },
+    {
+      "path": "src/core/feature_ops.py",
+      "size_bytes": 38325,
+      "sha256": "a39e6d34a2897e84430ebe600b06803eca59062b4cad403e9e9d71b7dcc306ce"
+    },
+    {
+      "path": "src/core/header.py",
+      "size_bytes": 4843,
+      "sha256": "6462a167ba9949bee19fcac466b3405014b16118d739bc4d8c6adbbd583decf4"
+    },
+    {
+      "path": "src/core/occ_compat.py",
+      "size_bytes": 2264,
+      "sha256": "8462da8663a1c4f1d1d25b0f2e54f84d50e7958a62597cfafe247a312ea787c7"
+    },
+    {
+      "path": "src/core/primitive_fitter.py",
+      "size_bytes": 13365,
+      "sha256": "f615e013042f53ea23f18b34056d4439a2e073d25893091bd95949accacfbd71"
+    },
+    {
+      "path": "src/core/protocol.py",
+      "size_bytes": 4347,
+      "sha256": "911d3a639516143b54325bf60c4cf4766e09b091fa5677ab026954c6ffc82e66"
+    },
+    {
+      "path": "src/core/sdf.py",
+      "size_bytes": 13043,
+      "sha256": "21da2710639321fd87b3078112415cec7545d6edf7bf8efde952e4426a8c8770"
+    },
+    {
+      "path": "src/core/selection_engine.py",
+      "size_bytes": 17915,
+      "sha256": "dff647e0d7e87797c08217734e725e52297fb4f7f05c634a2df0f6c7bfca1550"
+    },
+    {
+      "path": "src/core/sketch_ops.py",
+      "size_bytes": 36592,
+      "sha256": "d42671000218c9732df95263d5d8a3554fdd48cde88829276d0a0ce78698c975"
+    },
+    {
+      "path": "src/importers/__init__.py",
+      "size_bytes": 1408,
+      "sha256": "b6ab59cc8d650d3674051cd1bde5c748345c11507962b40be37767f7eb75bcae"
+    },
+    {
+      "path": "src/importers/base.py",
+      "size_bytes": 5464,
+      "sha256": "740c3990650e0110e1798bd98f4d60ab190748585d50e0164e148e98d8b6eaa6"
+    },
+    {
+      "path": "src/importers/occt_importer.py",
+      "size_bytes": 44390,
+      "sha256": "c5940a87d854daa1442add992619f116943b363e088266bc6932b12e585c9746"
+    },
+    {
+      "path": "src/importers/trimesh_importer.py",
+      "size_bytes": 12578,
+      "sha256": "476b8d10055ab8f601aca573d4714d14734fcc01f2b3bf6584b119428b1f8907"
+    },
+    {
+      "path": "src/importers/xbf_importer.py",
+      "size_bytes": 3045,
+      "sha256": "c31493e1c69b869a6a663b363954fae2e24d8a28b84bb24fe19502f80c746649"
+    },
+    {
+      "path": "src/server/__init__.py",
+      "size_bytes": 1018,
+      "sha256": "9a8569e5242e84dbdaa398f04d2678b2fa6f0d857cbc0448e5ce86a9b2eba013"
+    },
+    {
+      "path": "src/server/app.py",
+      "size_bytes": 210410,
+      "sha256": "5d6549217441493d2619dbb1e9cc7e46a173943ea93693a768b5f8c7cb7d0dca"
+    },
+    {
+      "path": "src/server/backpressure.py",
+      "size_bytes": 5680,
+      "sha256": "4c9e500a031af1af85dcac0e00f7e482258922c0d4add3384463041b1873c3ea"
+    },
+    {
+      "path": "src/server/geometry_stream.py",
+      "size_bytes": 8994,
+      "sha256": "02831eaf7f0da1dc9104418533461de37225eec956ab9ae3294e246ea9d3222f"
+    },
+    {
+      "path": "src/server/job_workers.py",
+      "size_bytes": 8686,
+      "sha256": "50699aee7e874bb485acb46cced56e2e478eb7d775178348de161b6320eb3e5d"
+    },
+    {
+      "path": "src/server/mesh_utils.py",
+      "size_bytes": 18832,
+      "sha256": "56f968c159d536b7c96b49f6f4db850d659bf838a016e2ee94150ba2166ff86b"
+    },
+    {
+      "path": "src/server/stream_encoder.py",
+      "size_bytes": 3170,
+      "sha256": "6f05f148a89046fe88a47de1b9ca862b12429f5e2a0ced1347f26326f9eccbde"
+    },
+    {
+      "path": "src/truckcad/README.md",
+      "size_bytes": 774,
+      "sha256": "5ae932be4ae07f0ad9b3da9a4ebc7fa83882d80a7552df6977fc0b9dc8c6bc7c"
+    },
+    {
+      "path": "src/truckcad/__init__.py",
+      "size_bytes": 278,
+      "sha256": "fbeb0c4a68dac0a453b4fd1cf3010711f3ad931b68a9e904f66266b70b47ec92"
+    },
+    {
+      "path": "src/truckcad/cad_worker.py",
+      "size_bytes": 3374,
+      "sha256": "d0a13281cfbfc28474865205016a9358150406bd8b646640781e8759d7610098"
+    },
+    {
+      "path": "src/truckcad/electrical/__init__.py",
+      "size_bytes": 478,
+      "sha256": "84b5014e48bfac2955b8b05565ddf91256bd7e16e0e94c5410e2608fcfe5a1da"
+    },
+    {
+      "path": "src/truckcad/electrical/battery_geometry.py",
+      "size_bytes": 3311,
+      "sha256": "93ec12d61a5b68f0bbd62b8990d23388bc6ef8c44f98146e5d15c3557230c3b6"
+    },
+    {
+      "path": "src/truckcad/electrical/core.py",
+      "size_bytes": 18994,
+      "sha256": "6ae0d9459a0db5c82e775a7576e0b9e5028cc4d54649fcb653776298bc36236f"
+    },
+    {
+      "path": "src/truckcad/electrical/routes.py",
+      "size_bytes": 5147,
+      "sha256": "cb31c030aecaace5afd97ee264e0bf47b19c08f0c7963e22f9b039724a3f96e3"
+    },
+    {
+      "path": "src/truckcad/engine/__init__.py",
+      "size_bytes": 68,
+      "sha256": "bf312704832ca4ba542b25ee28354b194dddca8d0bf07bab4bd1f9e04f429701"
+    },
+    {
+      "path": "src/truckcad/engine/step_optimizer.py",
+      "size_bytes": 10851,
+      "sha256": "623c75b04eafb5db156a91e5dd2eb6cd1680b1a5af307be6cdd796e313fe5499"
+    },
+    {
+      "path": "src/truckcad/inspector.py",
+      "size_bytes": 2378,
+      "sha256": "353e4e6fd2c09563629e529c1dc48ba880308881ace1a91b7a3057f96894a6d5"
+    },
+    {
+      "path": "src/truckcad/manager.py",
+      "size_bytes": 26476,
+      "sha256": "c8f05b07afbf107e82b2337b002cbbf187406b13ed8104bfdf0c0c910cdaba48"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/README.md",
+      "size_bytes": 7014,
+      "sha256": "eaa0051788b441d4f4e985954ef3ec2fedc6e8eca81acfc87e1bee4ac60ae54c"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/assemblies/__init__.py",
+      "size_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/assemblies/build_full_drivetrain.py",
+      "size_bytes": 19564,
+      "sha256": "1bd0c1e36842691872188c679314d3311124c787b6cd90b65af2e9f7fa2995c2"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/config/__init__.py",
+      "size_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/config/materials.py",
+      "size_bytes": 3568,
+      "sha256": "6855ff1d06e0f91a51b467d79665c02480b5a69e8654f51fad54debd3862b2e0"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/config/params.py",
+      "size_bytes": 4158,
+      "sha256": "b7e338440454637de5a086c588cbdeda9b51ce53ad9d8f022aed80a1179762fb"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/core/__init__.py",
+      "size_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/core/exporter.py",
+      "size_bytes": 4418,
+      "sha256": "ab42d234b2c868d8de0c9c671eb5afb506297649b93044de2f844c31541ff76f"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/core/injector.py",
+      "size_bytes": 24025,
+      "sha256": "c880424d7ab24cc966165f458089d43d11c49e37c08faceb9c719583e883e520"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/core/primitives.py",
+      "size_bytes": 7434,
+      "sha256": "5cbb794d8d7cbe58aaf5e0fe7ab4d91d2b893f20965387095640da9b63d2b64a"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/core/step_optimizer.py",
+      "size_bytes": 10851,
+      "sha256": "623c75b04eafb5db156a91e5dd2eb6cd1680b1a5af307be6cdd796e313fe5499"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/examples/parametric_parts_example.json",
+      "size_bytes": 1069,
+      "sha256": "c593cfc468ef0d03bea9cd383a6f86a3b6838bf715d7e4cba86e87a03b7cda66"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/examples/step_injection_example.json",
+      "size_bytes": 490,
+      "sha256": "de9b874ce0b96ae6d7f6ec4863abc7d94068f37f462db03320afa219a575d853"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/__init__.py",
+      "size_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/adapter/__init__.py",
+      "size_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/adapter/spacer_ring.py",
+      "size_bytes": 3002,
+      "sha256": "807c74822e4fe57c8937a6908c5c94cf46fdcfd5dbc69fa6724c2e6b970655c7"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/common/__init__.py",
+      "size_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/common/hardware.py",
+      "size_bytes": 6043,
+      "sha256": "b2ccdb4d9de3e44e1310ad75e6fbbb10a52ae2bc4efd53b30ebf0ebf944b57a3"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/hm290/__init__.py",
+      "size_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/hm290/case_hm290.py",
+      "size_bytes": 11168,
+      "sha256": "d60d1275badd5ec1b534bdf4ccc361670dc5751f936eb9a5964383b0dc9cd6fe"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/hm290/clutch_assembly.py",
+      "size_bytes": 3690,
+      "sha256": "349392e8cf2e682d0537817c8ba6f61208c0ee968a0b2b205c20c151a9ee3765"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/hm290/gears_hm290.py",
+      "size_bytes": 1561,
+      "sha256": "726b9ed4d0784784bb6da2768f98c599610822e427074b5c872c3b5d693e134e"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/hm290/shafts_hm290.py",
+      "size_bytes": 1842,
+      "sha256": "37babc8cf7ea29346c048a1c947b582fa021ea602ba5d511ad4ad216ae179f40"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/hm290/shifter_hm290.py",
+      "size_bytes": 3313,
+      "sha256": "610e1c90d11f85cab40a39510e9442bad6528b9395bdf783b2be526b25892739"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/np205/__init__.py",
+      "size_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/np205/awd_12v_system.py",
+      "size_bytes": 16247,
+      "sha256": "8401b40f035650f1b02c3bcd1a76bf1fdb7b4420e09ad5483bc421c1a3b0bc14"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/np205/case_np205.py",
+      "size_bytes": 9616,
+      "sha256": "320bee4d554266d4801d6c602fd9ea7d08ba7977f114f376ea193dfe55e8bd28"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/parts/np205/internals_np205.py",
+      "size_bytes": 4198,
+      "sha256": "4bfd2b65cf455c19e38159388fa2b17a560b36f7ee0945a9db76b5ce3e6a47d7"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/requirements.txt",
+      "size_bytes": 16,
+      "sha256": "857fa7b95f652219556d3460b79e29c5646521adb6051a7f2e3ca5836e4787fb"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/step_injection_pair.example.json",
+      "size_bytes": 1340,
+      "sha256": "e1f3ebc4a543030950d73d6f7b0dc0e02157748f63d9f568794aab0a0883ab0f"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/tools/optimize_step_v9.py",
+      "size_bytes": 2683,
+      "sha256": "5381ab19a522e8a7200822d14abff4486208768296f1d907c167c570272f6b87"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/tools/self_test_v9.py",
+      "size_bytes": 2688,
+      "sha256": "2fbb633919f5bb246486031e4d9c6aecc64bfa682016cd00b4d47d1c2e186d7f"
+    },
+    {
+      "path": "src/truckcad/reference_drivetrain/tools/step_inspect2_fcstd_step_import.py",
+      "size_bytes": 28373,
+      "sha256": "7a74666ef16946c6ead708adface074a6505f129066a1f37f83c8c359f69f4b2"
+    },
+    {
+      "path": "src/truckcad/routes.py",
+      "size_bytes": 61123,
+      "sha256": "197897ba625d780cf8c82bafc4339e73818b039c5ca911653e713abfdacee610"
+    },
+    {
+      "path": "src/ui/app_window.py",
+      "size_bytes": 4720,
+      "sha256": "b1450dd36241fb52e5a374a131cb4295a220d474d303d88912886382af1d2588"
+    },
+    {
+      "path": "src/ui/canonical_tool_manifest.py",
+      "size_bytes": 62818,
+      "sha256": "85f204893969b9931dfcd4e3c9cf66b3725371fc3598cc9addd8c229db5870f7"
+    },
+    {
+      "path": "src/ui/gizmo_sliders.py",
+      "size_bytes": 7804,
+      "sha256": "f03f25a94554a04291c5962e876f8412c35566cd7160ddfd982810e9d627c8dc"
+    },
+    {
+      "path": "tests/test_assembly_joint_helpers.py",
+      "size_bytes": 6053,
+      "sha256": "9ce263cecfa33ec313002747fb0bb7a5d17c52869b41bd3134e2818095225cfb"
+    },
+    {
+      "path": "tests/test_component_library.py",
+      "size_bytes": 3175,
+      "sha256": "f15287ad2988773603d66383f3b979485c3fa68c448a7db5d1e3bf8d21a7a92d"
+    },
+    {
+      "path": "tests/test_document_duplicate.py",
+      "size_bytes": 4374,
+      "sha256": "9096180d44cc2c5aa789f8720ff9d0b522e35a038b3599a858891ebc52e6c97a"
+    },
+    {
+      "path": "tests/test_electrical_battery_geometry.py",
+      "size_bytes": 1290,
+      "sha256": "09bcfe30761351ed30b350eb0ab25e03babb5b2558736bdd86ea40234d96e953"
+    },
+    {
+      "path": "tests/test_electrical_workbench.py",
+      "size_bytes": 3801,
+      "sha256": "e3d548f5aa51493cd9a7b97543904bd93c4cafc6aa32df853935298b70b993cf"
+    },
+    {
+      "path": "tests/test_gui_feature_geometry.py",
+      "size_bytes": 36142,
+      "sha256": "4b9d4af6601ccb1d4f310add2fb7c71e298ea060f6c78833e1ccaeb2bfcf4a5e"
+    },
+    {
+      "path": "tests/test_imperial_toolbar_preferences.py",
+      "size_bytes": 1893,
+      "sha256": "bdb2636a50b33a4c14aa5e9863f52bbe778ec46da6356bcb7c2371a6af64016f"
+    },
+    {
+      "path": "tests/test_truckcad.py",
+      "size_bytes": 5796,
+      "sha256": "a3f185be0a34b9282fd3542ee523a79b9266f0ab2aa62e564d20107ec980dbce"
+    },
+    {
+      "path": "tests/test_truckcad_step.py",
+      "size_bytes": 1502,
+      "sha256": "abe6f7979f1e7dcb02901300419a7a7a6c49cae4b7083bde6e95fc3fcfc67aa1"
+    }
+  ]
+}

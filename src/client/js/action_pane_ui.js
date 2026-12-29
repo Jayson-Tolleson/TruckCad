@@ -21,6 +21,7 @@ export class ActionPaneUI {
     this.onCancel = () => {};
     this.onRequestOpen = () => {};
     this._fieldUnitScales = Object.create(null);
+    this.lastExecution = null;
     this._unitPreferenceHandler = () => {
       if (!this.activeTool || !this.container?.querySelector('.action-form')) return;
       const tool = this.activeTool;
@@ -198,6 +199,7 @@ export class ActionPaneUI {
       : this.getSchemaForTool(tool.command || tool.id);
     const displayUnit = getLinearUnit();
     this._fieldUnitScales = Object.create(null);
+    this.lastExecution = null;
 
     if (schema.length === 0) {
       const note = document.createElement('div');
@@ -345,35 +347,32 @@ export class ActionPaneUI {
       commitBtn.disabled = true;
       commitBtn.textContent = 'Committing…';
       try {
-        // Await the full GUI -> API -> document -> DAG response. A click must
-        // never silently disappear while an asynchronous feature is running.
+        // Await the full GUI -> API -> document -> DAG response. A successful
+        // operation is a completed transaction, not a terminal state for the
+        // tool form. Keep the form alive so the operator can change selection
+        // or parameters and commit the next operation from the same pane.
+        this.lastExecution = { command: tool?.command || tool?.id || '', params: payload };
         const result = await Promise.resolve(this.onExecute(payload));
-        const committed = !!result && result.status !== 'error' && !result.error && (
-          result.status === 'success' || !!result.document || !!result.part_id || !!result.modified_part_id
-        );
-        if (committed) {
-          commitBtn.dataset.committed = '1';
-          commitBtn.textContent = 'Committed';
-          commitBtn.disabled = true;
-        } else if (result && result.status === 'continue') {
-          // Retain support for other multi-step commands. Sketch plane setup is
-          // handled before Commit Operation is enabled, so sketch commit itself
-          // always returns a final success or retryable error.
+        if (result && result.status === 'continue') {
+          commitBtn.disabled = !!result.disabled;
+          if (result.disabled) commitBtn.dataset.waitingForSetup = '1';
+          commitBtn.textContent = String(result.buttonLabel || 'Commit Operation');
+        } else if (result && (result.status === 'error' || result.error)) {
           commitBtn.disabled = false;
-          commitBtn.textContent = String(result.buttonLabel || originalLabel);
+          commitBtn.textContent = tool?.command === 'ANIMATION_EXPORT_VIDEO' ? 'Start Recording' : 'Commit Operation';
         } else {
-          // Validation failures and rejected requests remain retryable. The
-          // command handler has already placed its detailed message in the pane.
-          commitBtn.disabled = false;
-          commitBtn.textContent = originalLabel;
+          this.resetCommitButton();
         }
       } catch (error) {
-        commitBtn.disabled = false;
-        commitBtn.textContent = originalLabel;
+        this.resetCommitButton();
+        if (tool?.command === 'ANIMATION_EXPORT_VIDEO') this.setCommitButtonLabel('Start Recording');
         this.showStatus(tool, String(error?.message || error || 'Operation failed.'), 'error');
       } finally {
         commitInFlight = false;
         commitBtn.dataset.inFlight = '0';
+        if (!commitBtn.dataset.waitingForSetup || commitBtn.dataset.waitingForSetup === '0') {
+          commitBtn.disabled = false;
+        }
       }
     };
 
@@ -408,26 +407,67 @@ export class ActionPaneUI {
 
   setCommitButtonLabel(label) {
     const button = this.container?.querySelector('.btn-action-commit');
-    if (!button || button.dataset.committed === '1' || button.dataset.inFlight === '1') return false;
+    if (!button || button.dataset.inFlight === '1') return false;
     button.textContent = String(label || 'Commit Operation');
     return true;
   }
 
   setCommitButtonEnabled(enabled) {
     const button = this.container?.querySelector('.btn-action-commit');
-    if (!button || button.dataset.committed === '1' || button.dataset.inFlight === '1') return false;
+    if (!button || button.dataset.inFlight === '1') return false;
     button.disabled = !enabled;
     button.dataset.waitingForSetup = enabled ? '0' : '1';
     return true;
   }
 
-  markCommitComplete(label = 'Committed') {
+  resetCommitButton() {
     const button = this.container?.querySelector('.btn-action-commit');
     if (!button) return false;
-    button.dataset.committed = '1';
-    button.disabled = true;
-    button.textContent = String(label);
+    button.dataset.committed = '0';
+    button.dataset.waitingForSetup = '0';
+    button.disabled = false;
+    button.textContent = 'Commit Operation';
     return true;
+  }
+
+  // Kept for compatibility with existing sketch handlers; successful commits
+  // no longer permanently disable the shared Commit Operation control.
+  markCommitComplete() {
+    return this.resetCommitButton();
+  }
+
+  _pythonApiTranscript() {
+    const execution = this.lastExecution;
+    if (!execution?.command) return null;
+    const py = (value) => {
+      if (value === null || value === undefined) return 'None';
+      if (value === true) return 'True';
+      if (value === false) return 'False';
+      if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'None';
+      if (typeof value === 'string') return JSON.stringify(value);
+      if (Array.isArray(value)) return `[${value.map(py).join(', ')}]`;
+      if (typeof value === 'object') return `{${Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}: ${py(v)}`).join(', ')}}`;
+      return 'None';
+    };
+    const base = `${window.location.origin}${String(window.location.pathname || '').replace(/\/$/, '')}`;
+    const payload = { command: execution.command, params: execution.params || {} };
+    return [
+      '# Re-run this GeoParametric3D toolbar operation against the active server.',
+      'import json',
+      'from urllib.request import Request, urlopen',
+      '',
+      `BASE_URL = ${JSON.stringify(base)}`,
+      `payload = ${py(payload)}`,
+      'request = Request(',
+      '    f"{BASE_URL}/api/toolbar/execute",',
+      '    data=json.dumps(payload).encode("utf-8"),',
+      '    headers={"Content-Type": "application/json"},',
+      '    method="POST",',
+      ')',
+      'with urlopen(request, timeout=120) as response:',
+      '    result = json.loads(response.read().decode("utf-8"))',
+      'print(result.get("message", result))',
+    ].join('\n');
   }
 
   showStatus(toolOrTitle, message, level = 'info') {
@@ -454,9 +494,17 @@ export class ActionPaneUI {
   showResult({ title, message, metrics = null, codeText = null, downloadName = null, stdout = '', stderr = '', status = 'success' }) {
     if (!this.container) return;
     const failed = status === 'error';
-    this._activatePane({ subtitle: title || 'Operation result', stateLabel: failed ? 'Error' : 'Complete', level: failed ? 'error' : 'success' });
-    this.paneView?.setStatus?.(message || (failed ? 'Operation failed.' : 'Operation completed.'), failed ? 'error' : 'success');
+    this._activatePane({
+      subtitle: failed ? (title || 'Operation failed') : `${title || this.activeTool?.label || 'Operation'} · Ready for next operation`,
+      stateLabel: failed ? 'Error' : 'Ready',
+      level: failed ? 'error' : 'active',
+    });
+    this.paneView?.setStatus?.(message || (failed ? 'Operation failed.' : 'Operation completed. You can commit another operation.'), failed ? 'error' : 'active');
     this.onRequestOpen(this.activeTool);
+    // A completed modeling command remains reusable. The result and Python
+    // transcript stay in the pane while the button returns to Commit Operation.
+    // Recorder is the sole exception because its next action is Start Recording.
+    if (this.activeTool?.command !== 'ANIMATION_EXPORT_VIDEO') this.resetCommitButton();
     let rowsHtml = '';
     if (metrics && typeof metrics === 'object') {
       rowsHtml = '<div style="display:grid;grid-template-columns:1fr auto;gap:4px 10px;margin-top:6px;font-size:11px;">' +
@@ -465,6 +513,7 @@ export class ActionPaneUI {
         ).join('') +
         '</div>';
     }
+    if (!codeText) codeText = this._pythonApiTranscript();
     const hasTranscript = !!(codeText || stdout || stderr);
     let transcriptHtml = '';
     if (hasTranscript) {

@@ -88,8 +88,15 @@ export class ToolbarUI {
   }
 
   async init() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const res = await fetch(this.apiEndpoint);
+      let res;
+      try { res = await fetch(this.apiEndpoint, { signal: controller.signal, cache: 'no-store' }); }
+      catch (error) {
+        if (error?.name === 'AbortError') throw new Error('Toolbar manifest request timed out after 15 seconds.');
+        throw error;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
       const contentType = res.headers.get('content-type');
@@ -99,11 +106,18 @@ export class ToolbarUI {
       }
 
       this.manifest = await res.json();
+      if (!this.manifest || !Array.isArray(this.manifest.tools) || !this.manifest.rows) {
+        throw new Error('Toolbar manifest is missing its tools or ribbon rows.');
+      }
       this.render();
+      return true;
     } catch (err) {
       console.warn('[ToolbarUI] Failed to load toolbar manifest, rendering fallback ribbon:', err);
       this.renderFallback();
+      this.lastInitError = String(err?.message || err);
+      return false;
     } finally {
+      clearTimeout(timeout);
       this.updateRibbonHeightCSS();
     }
   }

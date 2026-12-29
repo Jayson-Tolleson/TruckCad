@@ -950,6 +950,12 @@
       return null;
     }
 
+    window.gp3dApplyCommandResponse = (data) => {
+      if (!data || !data.document) return;
+      currentDocument = data.document;
+      if (data.part_id) activePartId = data.part_id;
+      syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+    };
     function syncRenderRegistryFromDoc(doc, partsGeometry) {
       if (!doc || !doc.parts) return;
       currentDocument = doc;
@@ -995,6 +1001,11 @@
         rpart.scale = pdata.scale || rpart.scale;
         rpart.material = pdata.material || rpart.material;
         rpart.density = pdata.density || rpart.density;
+        rpart.isWireframeOnly = (
+          pdata.mesh_type === 'wireframe' ||
+          pdata.params?.is_wireframe_only === true ||
+          pdata.params?.is_cross_section === true
+        );
 
         if (partsGeometry && partsGeometry[pid]) {
           const geom = partsGeometry[pid];
@@ -1012,20 +1023,27 @@
             gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.ibo);
             gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iArray, gl.DYNAMIC_DRAW);
 
-            // Build wireframe line index buffer (triangle edges v0-v1, v1-v2, v2-v0)
-            const wireIdx = new Uint32Array(rpart.indexCount * 2);
-            let wCount = 0;
-            for (let t = 0; t < rpart.indexCount; t += 3) {
-              wireIdx[wCount++] = iArray[t];
-              wireIdx[wCount++] = iArray[t + 1];
-              wireIdx[wCount++] = iArray[t + 1];
-              wireIdx[wCount++] = iArray[t + 2];
-              wireIdx[wCount++] = iArray[t + 2];
-              wireIdx[wCount++] = iArray[t];
+            if (rpart.isWireframeOnly) {
+              // Indices are already pairs of endpoints for gl.LINES
+              rpart.wireIndexCount = rpart.indexCount;
+              gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.wireIbo);
+              gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iArray, gl.DYNAMIC_DRAW);
+            } else {
+              // Build wireframe line index buffer (triangle edges v0-v1, v1-v2, v2-v0)
+              const wireIdx = new Uint32Array(rpart.indexCount * 2);
+              let wCount = 0;
+              for (let t = 0; t < rpart.indexCount; t += 3) {
+                wireIdx[wCount++] = iArray[t];
+                wireIdx[wCount++] = iArray[t + 1];
+                wireIdx[wCount++] = iArray[t + 1];
+                wireIdx[wCount++] = iArray[t + 2];
+                wireIdx[wCount++] = iArray[t + 2];
+                wireIdx[wCount++] = iArray[t];
+              }
+              rpart.wireIndexCount = wCount;
+              gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.wireIbo);
+              gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, wireIdx, gl.DYNAMIC_DRAW);
             }
-            rpart.wireIndexCount = wCount;
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.wireIbo);
-            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, wireIdx, gl.DYNAMIC_DRAW);
           }
         }
       }
@@ -1037,6 +1055,9 @@
           if (pr.opacity !== undefined) rp.opacity = Math.max(0.05, Math.min(1.0, Number(pr.opacity)));
           const rgb = _hexToRgbNorm(pr.color_hex);
           if (rgb) rp.customColor = rgb;
+          else if (Array.isArray(pr.color) && pr.color.length >= 3) {
+            rp.customColor = [Number(pr.color[0]), Number(pr.color[1]), Number(pr.color[2])];
+          }
           if (pr.metallic !== undefined) rp.metallic = Number(pr.metallic);
           if (pr.roughness !== undefined) rp.roughness = Number(pr.roughness);
           rp.caseHardened = !!pr.case_hardened;
@@ -1044,6 +1065,7 @@
       }
       inputCtrl.setRenderParts(renderParts);
       assemblyTree.syncDocument(doc);
+      window.gp3dRefreshJointManager?.();
 
       if (!existingIds.has(activePartId)) {
         activePartId = existingIds.size > 0 ? Array.from(existingIds)[0] : null;
@@ -1089,25 +1111,6 @@
           isSelected = false;
           if (treeSelMode) treeSelMode.textContent = 'PART';
         }
-      },
-      onCrossSectionSelect: (node) => {
-        if (!node) return;
-        const collectCurves = (n, out) => {
-          if (!n) return;
-          if (n.type === 'SECTION_CURVE' && Array.isArray(n.parameters?.points) && n.parameters.points.length >= 2) {
-            out.push({ points: n.parameters.points, type: n.parameters.curve_type || 'CURVE', id: n.id });
-          }
-          if (Array.isArray(n.children)) {
-            for (const c of n.children) collectCurves(c, out);
-          }
-        };
-        const lines = [];
-        collectCurves(node, lines);
-        window.__gp3dXSecOverlay = {
-          lines,
-          selectedKind: node.type === 'SECTION_CURVE' ? 'curve' : (node.type === 'SECTION_SLICE' ? 'slice' : 'feature'),
-          label: node.name || '',
-        };
       },
       onDraftObjectSelectionChange: (draftObjects) => {
         const list = Array.isArray(draftObjects) ? draftObjects : [];
@@ -1239,24 +1242,43 @@
     // Active sub-entity feature selection is owned by the CAD pane lifecycle.
     let featurePickState = null;
 
-    // Action Pane Controller
+    // Action Pane Controller. Joint tool callbacks are connected after the
+    // CAD pane is constructed; the controller itself is shared by the ribbon
+    // and the Tool Operations workflow.
+    let openJointActionPane = () => {};
+    let updateJointActionPane = () => {};
     const assemblyOverlay = new AssemblyOverlayController({
       toolbarEl: document.getElementById('gp3d-assembly-bar'),
-      ribbonEl: document.getElementById('ribbon-container'),
+      ribbonEl: document.getElementById('top-ribbon'),
+      onJointTypeSelected: (type) => openJointActionPane(type),
+      onPickChange: (state) => updateJointActionPane(state),
+      onJointCommitted: ({ response, payload }) => {
+        actionPane.lastExecution = {
+          command: 'JOINT_COMMIT',
+          params: { joint_type: payload?.joint_type, datum_a: payload?.datum_a, datum_b: payload?.datum_b, offset: payload?.offset, flip: payload?.flip },
+        };
+        actionPane.showResult({
+          title: `${jointLabels[payload?.joint_type] || 'Assembly'} Joint`,
+          message: response?.message || 'Joint committed and selected datums aligned.',
+          metrics: response?.joint ? { 'Joint ID': response.joint.id, 'Part A': response.joint.part_a_name, 'Part B': response.joint.part_b_name, 'Offset (in)': ((Number(response.joint.offset) || 0) / 25.4).toFixed(3) } : null,
+          codeText: response?.python_command || null,
+        });
+        updateJointActionPane(assemblyOverlay.getState());
+        refreshJointManager();
+      },
       onCommitJoint: async (payload) => {
-        try {
-          const resp = await fetch(`${basePath}/api/toolbar/execute`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ command: 'JOINT_COMMIT', params: payload })
-          });
-          const res = await resp.json();
-          if (!resp.ok) throw new Error(res.error || `HTTP ${resp.status}`);
-          if (res.document) syncRenderRegistryFromDoc(res.document, res.parts_geometry);
-          console.info('[Joint]', res.message);
-        } catch (err) {
-          alert(`Joint failed: ${err.message}`);
+        const resp = await fetch(`${basePath}/api/toolbar/execute`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command: 'JOINT_COMMIT', params: payload })
+        });
+        const res = await resp.json();
+        if (!resp.ok || res.status === 'error' || res.error) {
+          throw new Error(res.error || `Joint commit failed (HTTP ${resp.status})`);
         }
+        if (res.document) syncRenderRegistryFromDoc(res.document, res.parts_geometry);
+        console.info('[Joint]', res.message);
+        return res;
       }
     });
     // The host is the only owner of #action-pane-container. Each workbench
@@ -1315,21 +1337,212 @@
         rightPanel.classList.remove('collapsed', 'is-collapsed');
       }
     }
-    window.addEventListener('gp3d:sync-document', (ev) => {
-      const data = ev?.detail;
-      if (data && data.document) {
-        syncRenderRegistryFromDoc(data.document, data.parts_geometry);
-        const pid = data.part_id || data.modified_part_id;
-        if (pid) {
-          activePartId = pid;
-          assemblyTree.setSelected(pid);
-        }
-      }
-    });
     actionPane.onRequestOpen = () => _openRightActionPane();
+
+    const jointLabels = { rigid: 'Rigid', revolute: 'Revolute', slider: 'Slider', cylindrical: 'Cylindrical', planar: 'Planar', ball: 'Ball', pin_slot: 'Pin-Slot' };
+    let refreshJointManager = () => {};
+    openJointActionPane = (jointType) => {
+      const label = jointLabels[jointType] || 'Assembly';
+      const tool = {
+        id: `joint-${jointType}`,
+        command: 'JOINT_COMMIT',
+        label: `${label} Joint`,
+        category: 'Assembly',
+        tooltip: `Connect two selected parts with a ${label.toLowerCase()} joint. Pick Part A and Part B in the viewport, then commit.`,
+        schema: [
+          { key: 'offset_mm', label: 'Joint Offset (in)', type: 'number', default: 0, step: 0.001 },
+          { key: 'flip', label: 'Flip Alignment', type: 'boolean', default: false },
+        ],
+      };
+      actionPane.mountToolForm(tool, { offset_mm: assemblyOverlay.offset || 0, flip: !!assemblyOverlay.flip });
+      const hint = document.createElement('div');
+      hint.id = 'gp3d-joint-workflow-status';
+      hint.style.cssText = 'margin:8px 0;padding:8px 9px;border:1px solid rgba(56,189,248,.25);border-radius:6px;background:rgba(56,189,248,.07);font-size:10px;line-height:1.45;color:var(--text-muted);';
+      const slot = actionPane.container?.querySelector('#action-pane-result-slot');
+      const form = actionPane.container?.querySelector('.action-form');
+      if (slot && form) form.insertBefore(hint, slot);
+
+      const manager = document.createElement('section');
+      manager.id = 'gp3d-joint-manager';
+      manager.style.cssText = 'margin-top:10px;padding:9px;border:1px solid var(--border-panel);border-radius:7px;background:var(--bg-panel);';
+      manager.innerHTML = `
+        <div style="font-size:10px;font-weight:700;letter-spacing:.05em;color:var(--text-muted);margin-bottom:7px;">EXISTING JOINTS · TOOL OPERATIONS</div>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;">
+          <select data-role="joint-manager-select" aria-label="Existing assembly joint" style="min-width:0;width:100%;background:var(--bg-button);color:var(--text-main);border:1px solid var(--border-panel);border-radius:4px;padding:5px;font-size:11px;"></select>
+          <button type="button" data-role="joint-manager-refresh" class="btn-action-cancel" style="padding:5px 8px;">Refresh</button>
+        </div>
+        <div data-role="joint-manager-drive-row" style="display:grid;grid-template-columns:1fr auto;gap:7px;align-items:center;margin-top:8px;">
+          <input data-role="joint-manager-drive" type="range" min="-360" max="360" step="1" value="0" style="width:100%;" />
+          <span data-role="joint-manager-value" style="min-width:54px;text-align:right;font:10px ui-monospace,monospace;color:var(--accent-color);">0°</span>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button type="button" data-role="joint-manager-apply" class="btn-action-commit" style="flex:1;padding:6px 8px;">Apply Joint Drive</button>
+          <button type="button" data-role="joint-manager-delete" class="btn-action-cancel" style="padding:6px 8px;">Delete Joint</button>
+        </div>
+        <div data-role="joint-manager-status" style="font-size:10px;color:var(--text-muted);margin-top:6px;">Commit a joint to enable drive controls.</div>`;
+      if (form && !form.querySelector('#gp3d-joint-manager')) {
+        if (slot) form.insertBefore(manager, slot);
+        else form.appendChild(manager);
+      }
+      const managerEl = form?.querySelector('#gp3d-joint-manager');
+      if (managerEl) {
+        const select = managerEl.querySelector('[data-role="joint-manager-select"]');
+        const drive = managerEl.querySelector('[data-role="joint-manager-drive"]');
+        const valueLabel = managerEl.querySelector('[data-role="joint-manager-value"]');
+        const status = managerEl.querySelector('[data-role="joint-manager-status"]');
+        const apply = managerEl.querySelector('[data-role="joint-manager-apply"]');
+        const deleteButton = managerEl.querySelector('[data-role="joint-manager-delete"]');
+        const setSelectedJointState = () => {
+          const joint = (currentDocument?.joints || []).find((item) => item.id === select.value);
+          const angular = !!joint && ['revolute', 'cylindrical', 'ball'].includes(String(joint.joint_type).toLowerCase());
+          drive.min = angular ? '-360' : '-100';
+          drive.max = angular ? '360' : '100';
+          drive.step = angular ? '1' : '0.01';
+          drive.value = angular ? String(Number(joint?.drive_value) || 0) : String((Number(joint?.drive_value) || 0) / 25.4);
+          valueLabel.textContent = `${Number(drive.value).toFixed(angular ? 0 : 3)}${angular ? '°' : ' in'}`;
+          const supported = !!joint && ['revolute', 'slider', 'cylindrical', 'ball', 'pin_slot'].includes(String(joint.joint_type).toLowerCase());
+          drive.disabled = !supported;
+          apply.disabled = !supported;
+          deleteButton.disabled = !joint;
+          status.textContent = !joint ? 'No saved joints in this document.' : supported ? `${jointLabels[joint.joint_type] || joint.joint_type} · Apply a primary-axis drive to Part B relative to the committed datum.` : `${jointLabels[joint.joint_type] || joint.joint_type} joint is fixed and has no scalar drive.`;
+        };
+        refreshJointManager = () => {
+          if (!select.isConnected) return;
+          const previous = select.value;
+          const joints = currentDocument?.joints || [];
+          select.replaceChildren();
+          joints.forEach((joint) => {
+            const option = document.createElement('option');
+            option.value = joint.id;
+            option.textContent = `${joint.id} · ${jointLabels[joint.joint_type] || joint.joint_type} · ${joint.part_a_name || joint.part_a} ↔ ${joint.part_b_name || joint.part_b}`;
+            select.appendChild(option);
+          });
+          if (joints.some((joint) => joint.id === previous)) select.value = previous;
+          setSelectedJointState();
+        };
+        select.addEventListener('change', setSelectedJointState);
+        drive.addEventListener('input', () => {
+          const joint = (currentDocument?.joints || []).find((item) => item.id === select.value);
+          const angular = !!joint && ['revolute', 'cylindrical', 'ball'].includes(String(joint.joint_type).toLowerCase());
+          valueLabel.textContent = `${Number(drive.value).toFixed(angular ? 0 : 3)}${angular ? '°' : ' in'}`;
+        });
+        managerEl.querySelector('[data-role="joint-manager-refresh"]').addEventListener('click', refreshJointManager);
+        apply.addEventListener('click', async () => {
+          const joint = (currentDocument?.joints || []).find((item) => item.id === select.value);
+          if (!joint) return;
+          const angular = ['revolute', 'cylindrical', 'ball'].includes(String(joint.joint_type).toLowerCase());
+          const displayed = Number(drive.value) || 0;
+          const driveValue = angular ? displayed : displayed * 25.4;
+          apply.disabled = true;
+          status.textContent = 'Applying joint drive…';
+          try {
+            const response = await fetch(`${basePath}/api/toolbar/execute`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command: 'JOINT_DRIVE', params: { joint_id: joint.id, drive_value: driveValue } }) });
+            const data = await response.json();
+            if (!response.ok || data.status === 'error' || data.error) throw new Error(data.error || `Joint drive failed (HTTP ${response.status})`);
+            if (data.document) syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+            actionPane.lastExecution = { command: 'JOINT_DRIVE', params: { joint_id: joint.id, drive_value: driveValue } };
+            actionPane.showResult({ title: `${jointLabels[joint.joint_type] || 'Assembly'} Joint Drive`, message: `Applied ${displayed}${angular ? '°' : ' in'} to ${joint.id}.`, metrics: { 'Joint': joint.id, 'Drive': `${displayed}${angular ? '°' : ' in'}` }, codeText: data.python_command || null });
+            updateJointActionPane(assemblyOverlay.getState());
+            refreshJointManager();
+          } catch (error) {
+            status.textContent = String(error?.message || error);
+            apply.disabled = false;
+          }
+        });
+        deleteButton.addEventListener('click', async () => {
+          const joint = (currentDocument?.joints || []).find((item) => item.id === select.value);
+          if (!joint) return;
+          deleteButton.disabled = true;
+          try {
+            const response = await fetch(`${basePath}/api/toolbar/execute`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command: 'JOINT_DELETE', params: { joint_id: joint.id } }) });
+            const data = await response.json();
+            if (!response.ok || data.status === 'error' || data.error) throw new Error(data.error || `Joint delete failed (HTTP ${response.status})`);
+            if (data.document) syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+            actionPane.lastExecution = { command: 'JOINT_DELETE', params: { joint_id: joint.id } };
+            actionPane.showResult({ title: 'Assembly Joint Removed', message: `Removed ${joint.id} from the assembly document.`, codeText: data.python_command || `# Remove a committed assembly joint\n# Joint ID: ${joint.id}` });
+            updateJointActionPane(assemblyOverlay.getState());
+            refreshJointManager();
+          } catch (error) {
+            status.textContent = String(error?.message || error);
+            deleteButton.disabled = false;
+          }
+        });
+        refreshJointManager();
+        window.gp3dRefreshJointManager = refreshJointManager;
+      }
+      updateJointActionPane(assemblyOverlay.getState());
+      actionPane.showStatus(tool, window.gp3dConnectivity?.startupReady
+        ? 'Pick two different parts in the viewport. The same joint workflow is also available from the Assembly toolbar.'
+        : 'Assembly is connecting to the authoritative document and geometry stream. Joint picking will enable when startup is ready.', 'info');
+    };
+    updateJointActionPane = (state) => {
+      if (actionPane.activeTool?.command !== 'JOINT_COMMIT') return;
+      const hint = actionPane.container?.querySelector('#gp3d-joint-workflow-status');
+      const picks = state?.picks || [];
+      const canCommit = !!(window.gp3dConnectivity?.startupReady && picks.length === 2 && !state?.committing);
+      actionPane.setCommitButtonEnabled?.(canCommit);
+      if (!hint) return;
+      if (!window.gp3dConnectivity?.startupReady) hint.textContent = 'Connecting toolbar, document and geometry stream… joint picking is enabled when all three are ready.';
+      else if (state?.committing) hint.textContent = 'Committing joint to the assembly document…';
+      else if (picks.length === 0) hint.textContent = `${jointLabels[state?.activeJoint] || 'Joint'} · Pick Part A, then Part B. Face/edge picks use the actual hit point and surface normal.`;
+      else if (picks.length === 1) hint.textContent = `Part A: ${picks[0].partName || picks[0].partId}. Now pick a different Part B.`;
+      else hint.textContent = `Ready: ${picks[0].partName || picks[0].partId} ↔ ${picks[1].partName || picks[1].partId}. Click Commit Operation to align the selected joint datums.`;
+    };
+
     actionPane.onExecute = async (formData) => {
       if (actionPane.activeTool) {
         const cmd = actionPane.activeTool.command || '';
+        if (cmd === 'ANIMATION_EXPORT_VIDEO') {
+          const animator = window._gp3dAnim;
+          if (!animator) {
+            actionPane.showStatus(actionPane.activeTool, 'Animation controller is not initialized. Reconnect the viewport and retry.', 'error');
+            return { status: 'error', error: 'Animation controller is unavailable.' };
+          }
+          if (!animator.recording) {
+            const started = await animator.startRecording(formData || {});
+            if (!started?.ok) {
+              actionPane.showStatus(actionPane.activeTool, started?.error || 'Could not start viewport recording.', 'error');
+              return { status: 'error', error: started?.error || 'Could not start viewport recording.' };
+            }
+            actionPane.showStatus(actionPane.activeTool, `Recording ${started.source || formData?.record_source || 'the CAD viewport'}. Click Stop Recording to finish and export an MP4 for social media.`, 'success');
+            return { status: 'continue', buttonLabel: 'Stop Recording' };
+          }
+          const stopped = await animator.stopRecording();
+          if (!stopped?.ok) {
+            actionPane.showStatus(actionPane.activeTool, stopped?.error || 'Recording could not be finalized.', 'error');
+            return { status: 'error', error: stopped?.error || 'Recording could not be finalized.' };
+          }
+          actionPane.showResult({
+            title: 'On-screen Recording Ready',
+            message: `Saved ${stopped.format.toUpperCase()} recording (${stopped.width} × ${stopped.height}).`,
+            metrics: { Source: stopped.source || '3D viewport', Format: stopped.format.toUpperCase(), Resolution: `${stopped.width} × ${stopped.height}`, 'Frame rate': `${stopped.fps} FPS` },
+          });
+          return { status: 'continue', buttonLabel: 'Start Recording' };
+        }
+        if (cmd === 'JOINT_COMMIT') {
+          const result = await assemblyOverlay.commitJoint({
+            source: 'action_pane',
+            offset_mm: Number(formData.offset_mm) || 0,
+            flip: !!formData.flip,
+          });
+          if (!result.ok) {
+            actionPane.showStatus(actionPane.activeTool, result.error || 'Joint commit failed. Both picks have been retained so you can correct and retry.', 'error');
+            return { status: 'error', error: result.error };
+          }
+          const response = result.response || {};
+          actionPane.lastExecution = {
+            command: 'JOINT_COMMIT',
+            params: { joint_type: result.payload?.joint_type, datum_a: result.payload?.datum_a, datum_b: result.payload?.datum_b, offset: result.payload?.offset, flip: result.payload?.flip },
+          };
+          actionPane.showResult({
+            title: `${jointLabels[result.payload?.joint_type] || 'Assembly'} Joint`,
+            message: response.message || 'Joint committed and both datums aligned. Pick another pair to create the next joint.',
+            metrics: response.joint ? { 'Joint ID': response.joint.id, 'Part A': response.joint.part_a_name, 'Part B': response.joint.part_b_name, 'Offset (in)': ((Number(response.joint.offset) || 0) / 25.4).toFixed(3) } : null,
+            codeText: response.python_command || null,
+          });
+          updateJointActionPane(assemblyOverlay.getState());
+          return { status: 'continue', buttonLabel: 'Commit Operation', disabled: true, document: response.document, joint: response.joint };
+        }
         const keepResultCmds = new Set([
           'INSPECT_MEASURE', 'INSPECT_ANGLE', 'INSPECT_FACE_AREA', 'INSPECT_INTERFERENCE',
           'CNC_LINUXCNC', 'CNC_POSTPROCESSOR', 'MESH_OPTIMIZE', 'MESH_TESSELLATE', 'BREP_REPAIR',
@@ -1503,6 +1716,7 @@
           }
         }
         if (cmd === 'TRANSFORM_MOVE') assemblyOverlay.clearMoveGhost();
+        actionPane.lastExecution = { command: cmd, params: { ...merged } };
         const response = await toolbarUI.executeAction(actionPane.activeTool, merged);
         if (['FEATURE_FILLET', 'FEATURE_CHAMFER', 'FEATURE_HOLE', 'FEATURE_SHELL', 'FEATURE_DRAFT', 'FEATURE_RULED_SURFACE'].includes(cmd) || (cmd === 'FEATURE_LOFT' && featurePickState?.mode === 'edge')) {
           if (response && response.status !== 'error' && !response.error) {
@@ -1566,15 +1780,17 @@
           if (assemblyOverlay && assemblyOverlay.overlayActive) {
             const docPart = currentDocument && currentDocument.parts && currentDocument.parts[hit.entityId];
             const pos = (docPart && docPart.position_mm) || [0, 0, 0];
+            const hitPoint = Array.isArray(hit.point) && hit.point.length >= 3 ? hit.point : pos;
+            const hitNormal = Array.isArray(hit.normal) && hit.normal.length >= 3 ? hit.normal : [0, 0, 1];
             assemblyOverlay.handleViewportPick({
               partId: hit.entityId,
               partName: (docPart && docPart.name) || hit.entityId,
-              kind: currentSelFilter ? currentSelFilter.toLowerCase() : 'part',
+              kind: hit.type || (currentSelFilter ? currentSelFilter.toLowerCase() : 'part'),
               entityId: hit.subEntityId || hit.entityId,
-              origin: { x: Number(pos[0] || 0), y: Number(pos[1] || 0), z: Number(pos[2] || 0) },
-              normal: hit.normal
-                ? { x: Number(hit.normal[0] || 0), y: Number(hit.normal[1] || 0), z: Number(hit.normal[2] || 1) }
-                : { x: 0, y: 0, z: 1 },
+              origin: hitPoint.map((value) => Number(value) || 0),
+              normal: hitNormal.map((value) => Number(value) || 0),
+              faceId: hit.faceId,
+              subIndex: hit.subIndex,
             });
           }
           activePartId = hit.entityId;
@@ -1782,7 +1998,7 @@
             stdout: data.stdout || '', stderr: data.stderr || ''
           });
           const commitButton = actionPane.container?.querySelector('.btn-action-commit');
-          if (commitButton) { commitButton.disabled = true; commitButton.dataset.committed = '1'; commitButton.textContent = 'Committed'; }
+          if (commitButton) { commitButton.disabled = false; commitButton.dataset.committed = '0'; commitButton.textContent = 'Commit Operation'; }
           toolbarUI.clearActiveTool();
           return;
         }
@@ -1936,7 +2152,7 @@
             codeText: data.python_command || null
           });
           const commitButton = actionPane.container?.querySelector('.btn-action-commit');
-          if (commitButton) commitButton.disabled = true;
+          if (commitButton) { commitButton.disabled = false; commitButton.dataset.committed = '0'; commitButton.textContent = 'Commit Operation'; }
           toolbarUI.clearActiveTool();
           return;
         }
@@ -1971,48 +2187,6 @@
           actionPane.showStatus(tool, data.error || `${tool.label || cmd} failed; no geometry was changed.`, 'error');
           return;
         }
-        if (cmd === 'FEAT_XSECTION' && data && (data.status === 'error' || data.error)) {
-          actionPane.showStatus(tool, data.error || 'Cross-section failed; no DAG nodes were changed.', 'error');
-          return;
-        }
-        if (cmd === 'FEAT_XSECTION' && data && data.document) {
-          syncRenderRegistryFromDoc(data.document, data.parts_geometry);
-          const targetPartId = data.modified_part_id || data.part_id || activePartId;
-          if (targetPartId) {
-            activePartId = targetPartId;
-            assemblyTree.setExpanded(targetPartId, true);
-            assemblyTree.setSelected(activePartId);
-          }
-          const sliceCount = Array.isArray(data.cross_sections) ? data.cross_sections.length : 0;
-          const edgeCount = Array.isArray(data.cross_sections)
-            ? data.cross_sections.reduce((sum, s) => sum + (s.edge_count || 0), 0)
-            : 0;
-          actionPane.showResult({
-            title: tool.label || 'Cross Section',
-            message: data.message || `Created ${sliceCount} cross-section(s).`,
-            metrics: { 'Sections (N)': sliceCount, 'B-Rep Edges': edgeCount },
-          });
-          if (Array.isArray(data.cross_sections)) {
-            const lines = [];
-            for (const sl of data.cross_sections) {
-              for (const cv of (sl.curves || [])) {
-                if (Array.isArray(cv.points) && cv.points.length >= 2) {
-                  lines.push({ points: cv.points, type: cv.curve_type || 'CURVE' });
-                }
-              }
-            }
-            window.__gp3dXSecOverlay = { lines, selectedKind: 'feature', label: 'Cross-Sections' };
-          }
-          setTimeout(() => {
-            const btn = actionPane.container?.querySelector('.btn-action-commit');
-            if (btn) {
-              btn.dataset.committed = '0';
-              btn.disabled = false;
-              btn.textContent = 'Commit Operation';
-            }
-          }, 0);
-          return;
-        }
         if (['FEATURE_LOFT', 'FEATURE_SWEEP', 'FEATURE_RULED_SURFACE'].includes(cmd) && data && data.document) {
           syncRenderRegistryFromDoc(data.document, data.parts_geometry);
           const resultPartId = data.part_id || data.modified_part_id;
@@ -2035,7 +2209,7 @@
           }
           actionPane.showResult({ title: tool.label || cmd, message: data.message || 'Feature committed to the CAD document.', metrics: data.metrics || { 'B-Rep committed': data.brep_committed ? 'Yes' : 'No' }, codeText: data.python_command || null, stdout: data.stdout || '', stderr: data.stderr || '' });
           const commitButton = actionPane.container?.querySelector('.btn-action-commit');
-          if (commitButton) commitButton.disabled = true;
+          if (commitButton) { commitButton.disabled = false; commitButton.dataset.committed = '0'; commitButton.textContent = 'Commit Operation'; }
           return;
         }
         if (cmd === 'VIEW_ISOMETRIC') inputCtrl.setStandardView('iso');
@@ -2346,7 +2520,7 @@
           return;
         }
         else if (cmd === 'ANIMATION_EXPORT_VIDEO') {
-          window._gp3dAnim.exportVideo();
+          window._gp3dAnim.openRecorderPanel();
           return;
         }
         else if (cmd === 'SCRIPT_RUNNER') {
@@ -3722,7 +3896,7 @@
     const truckcadUI = new TruckCADUI({ basePath });
     truckcadUI.mount();
 
-    toolbarUI.init().then(() => {
+    window.gp3dToolbarReady = toolbarUI.init().then(() => {
       truckcadUI.attachToolbarButton();
       const partPickButton = document.getElementById('btn-sel-part');
       const snapButton = document.getElementById('btn-snap-toggle');
@@ -3730,6 +3904,11 @@
       if (partPickButton) partPickButton.classList.add('active');
       if (snapButton) snapButton.classList.toggle('active', inputCtrl.csnapEnabled);
       if (flatLinesBtn) flatLinesBtn.classList.add('active');
+      if (window.gp3dConnectivity) {
+        window.gp3dConnectivity.toolbarReady = !!toolbarUI.manifest;
+        if (typeof updateConnectionBadge === 'function') updateConnectionBadge();
+      }
+      return !!toolbarUI.manifest;
     });
 
     // Session shortcuts
@@ -3926,51 +4105,252 @@
       prefModal.classList.remove('active');
     };
 
-    // WebSocket Streaming Integration
+    // Startup connectivity is explicit: API/document hydration and the binary
+    // WebSocket stream are separate prerequisites for a fully usable session.
+    window.gp3dConnectivity = { toolbarReady: false, apiReady: false, documentReady: false, websocketConnected: false, websocketReady: false, startupReady: false, mp4TranscodeAvailable: false, lastError: null };
+    if (wsBadge) { wsBadge.textContent = 'Starting…'; wsBadge.className = 'badge badge-disconnected'; }
+    let bootstrapInFlight = null;
+    let documentRefreshInFlight = false;
+    let documentRefreshQueued = false;
+
+    function updateConnectionBadge() {
+      const state = window.gp3dConnectivity;
+      const fullyReady = !!(state.toolbarReady && state.apiReady && state.documentReady && state.websocketReady);
+      const wasReady = !!state.startupReady;
+      state.startupReady = fullyReady;
+      const notReadyReason = !state.toolbarReady ? 'Toolbar manifest is not ready.'
+        : !state.apiReady || !state.documentReady ? 'Authoritative document/API is not ready.'
+        : !state.websocketReady ? 'Geometry WebSocket is reconnecting.' : '';
+      assemblyOverlay.setDocumentReady(fullyReady, notReadyReason);
+      if (typeof updateJointActionPane === 'function') updateJointActionPane(assemblyOverlay.getState());
+      document.querySelectorAll('#top-ribbon .tool-btn').forEach((button) => {
+        const command = String(button.dataset.command || button.id || '').toUpperCase();
+        const isSafeLocal = command.startsWith('VIEW_') || command.startsWith('SHADING_')
+          || command.startsWith('SELECTION_FILTER_') || command === 'SNAP_TOGGLE';
+        const shouldDisable = !fullyReady && !isSafeLocal;
+        if (shouldDisable) {
+          button.dataset.gp3dStartupDisabled = '1';
+          button.disabled = true;
+          button.title = `${button.title || command} · Waiting for toolbar/document/geometry connection`;
+        } else if (button.dataset.gp3dStartupDisabled === '1') {
+          button.disabled = false;
+          delete button.dataset.gp3dStartupDisabled;
+          button.title = button.title.replace(/ · Waiting for toolbar\/document\/geometry connection$/, '');
+        }
+      });
+      if (wsBadge) {
+        if (fullyReady) {
+          wsBadge.textContent = 'Connected · CAD Ready';
+          wsBadge.className = 'badge badge-connected';
+          wsBadge.title = 'Toolbar, authoritative document, and live geometry stream are connected.';
+        } else if (!state.toolbarReady && state.lastError) {
+          wsBadge.textContent = 'Toolbar Unavailable';
+          wsBadge.className = 'badge badge-disconnected';
+          wsBadge.title = state.lastError;
+        } else if (state.apiReady && state.documentReady && state.websocketReady && !state.toolbarReady) {
+          wsBadge.textContent = 'Loading Toolbar…';
+          wsBadge.className = 'badge badge-disconnected';
+        } else if (state.websocketConnected && !state.websocketReady) {
+          wsBadge.textContent = 'Stream Open · Syncing Geometry';
+          wsBadge.className = 'badge badge-disconnected';
+          wsBadge.title = 'The socket is open; waiting for the initial authoritative binary geometry frame.';
+        } else if (state.apiReady && state.documentReady) {
+          wsBadge.textContent = 'API Ready · Stream Reconnecting';
+          wsBadge.className = 'badge badge-disconnected';
+          wsBadge.title = notReadyReason;
+        } else if (state.websocketReady) {
+          wsBadge.textContent = 'Stream Ready · Syncing Document';
+          wsBadge.className = 'badge badge-disconnected';
+          wsBadge.title = notReadyReason;
+        } else if (state.lastError) {
+          wsBadge.textContent = 'Connection Error';
+          wsBadge.className = 'badge badge-disconnected';
+          wsBadge.title = state.lastError;
+        } else {
+          wsBadge.textContent = 'Connecting…';
+          wsBadge.className = 'badge badge-disconnected';
+          wsBadge.title = notReadyReason;
+        }
+      }
+      if (fullyReady && !wasReady) {
+        console.info('[GeoParametric3D] Startup ready: toolbar manifest, authoritative document, assembly controller and geometry stream are connected.');
+        window.dispatchEvent(new CustomEvent('gp3d:startup-ready', { detail: state }));
+      } else if (!fullyReady && wasReady) {
+        window.dispatchEvent(new CustomEvent('gp3d:startup-lost', { detail: { ...state, reason: notReadyReason } }));
+      }
+      return fullyReady;
+    }
+
+    async function bootstrapSession() {
+      if (bootstrapInFlight) return bootstrapInFlight;
+      bootstrapInFlight = (async () => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        let response;
+        try {
+          response = await fetch(`${basePath}/api/session/bootstrap`, { cache: 'no-store', headers: { 'Accept': 'application/json' }, signal: controller.signal });
+        } catch (error) {
+          if (error?.name === 'AbortError') throw new Error('Session bootstrap timed out after 15 seconds. Check the CAD API proxy/service connection.');
+          throw error;
+        } finally { clearTimeout(timeout); }
+        if (!response.ok) throw new Error(`Session bootstrap failed (HTTP ${response.status})`);
+        const data = await response.json();
+        if (!data || data.status === 'error' || !data.document || !data.parts_geometry) {
+          throw new Error(data?.error || 'Session bootstrap returned an incomplete document snapshot.');
+        }
+        syncRenderRegistryFromDoc(data.document, data.parts_geometry);
+        const ids = Object.keys(data.document.parts || {});
+        const preservedSelection = Array.from(selectedPartIds || []).filter((partId) => !!data.document.parts?.[partId]);
+        if (!activePartId || !data.document.parts?.[activePartId]) activePartId = preservedSelection[0] || ids[0] || null;
+        selectedPartIds = new Set(preservedSelection.length ? preservedSelection : (activePartId ? [activePartId] : []));
+        if (activePartId && !selectedPartIds.size) selectedPartIds.add(activePartId);
+        assemblyTree.setSelected(selectedPartIds.size ? Array.from(selectedPartIds) : null);
+        window.gp3dConnectivity.apiReady = true;
+        window.gp3dConnectivity.documentReady = true;
+        window.gp3dConnectivity.mp4TranscodeAvailable = !!data.runtime?.animation_mp4_transcode_available;
+        window.gp3dConnectivity.lastError = null;
+        updateConnectionBadge();
+        window.dispatchEvent(new CustomEvent('gp3d:session-ready', { detail: { document: data.document, runtime: data.runtime || {} } }));
+        return data;
+      })();
+      try { return await bootstrapInFlight; }
+      catch (error) {
+        window.gp3dConnectivity.apiReady = false;
+        window.gp3dConnectivity.documentReady = false;
+        window.gp3dConnectivity.lastError = String(error?.message || error);
+        updateConnectionBadge();
+        throw error;
+      } finally {
+        bootstrapInFlight = null;
+      }
+    }
+
+    async function refreshSessionSnapshot() {
+      if (documentRefreshInFlight) { documentRefreshQueued = true; return; }
+      documentRefreshInFlight = true;
+      try {
+        do {
+          documentRefreshQueued = false;
+          await bootstrapSession();
+        } while (documentRefreshQueued);
+      } catch (error) {
+        console.warn('[Startup] Document refresh failed:', error);
+      } finally {
+        documentRefreshInFlight = false;
+      }
+    }
+
     const parser = new StreamParser();
     let ws = null;
+    let wsReconnectTimer = null;
+    let wsGeneration = 0;
 
     function connectWS() {
-      const wsStart = performance.now();
-      ws = new WebSocket(wsEndpoint);
-      ws.binaryType = 'arraybuffer';
-      ws.onopen = () => {
-        wsBadge.textContent = 'Connected';
-        wsBadge.className = 'badge badge-connected';
+      if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
+      const generation = ++wsGeneration;
+      try {
+        ws = new WebSocket(wsEndpoint);
+        ws.binaryType = 'arraybuffer';
+      } catch (error) {
+        window.gp3dConnectivity.websocketConnected = false;
+        window.gp3dConnectivity.websocketReady = false;
+        window.gp3dConnectivity.lastError = String(error?.message || error);
+        updateConnectionBadge();
+        return scheduleReconnect();
+      }
+      ws.onopen = async () => {
+        if (generation !== wsGeneration) return;
+        window.gp3dConnectivity.websocketConnected = true;
+        window.gp3dConnectivity.websocketReady = false;
+        updateConnectionBadge();
+        window.dispatchEvent(new CustomEvent('gp3d:websocket-open'));
+        try { await bootstrapSession(); }
+        catch (error) { console.warn('[Startup] API/document connection is not ready:', error); }
       };
       ws.onclose = () => {
-        wsBadge.textContent = 'Disconnected';
-        wsBadge.className = 'badge badge-disconnected';
-        setTimeout(connectWS, 2000);
+        if (generation !== wsGeneration) return;
+        window.gp3dConnectivity.websocketConnected = false;
+        window.gp3dConnectivity.websocketReady = false;
+        updateConnectionBadge();
+        window.dispatchEvent(new CustomEvent('gp3d:websocket-lost'));
+        scheduleReconnect();
+      };
+      ws.onerror = () => {
+        if (generation !== wsGeneration) return;
+        window.gp3dConnectivity.websocketConnected = false;
+        window.gp3dConnectivity.websocketReady = false;
+        window.gp3dConnectivity.lastError = 'Geometry WebSocket failed; reconnecting.';
+        updateConnectionBadge();
+        try { ws.close(); } catch (_) {}
       };
       ws.onmessage = (evt) => {
-        const msgStart = performance.now();
-        if (!(evt.data instanceof ArrayBuffer)) return;
+        if (generation !== wsGeneration || !(evt.data instanceof ArrayBuffer)) return;
         const frame = parser.parse(evt.data);
         if (!frame) return;
+        const isInitialGeometrySync = frame.format === 'XBF' && frame.status === 'READY' && frame.commandId === 0x01;
+        if (!window.gp3dConnectivity.websocketReady && isInitialGeometrySync) {
+          window.gp3dConnectivity.websocketReady = true;
+          updateConnectionBadge();
+          window.dispatchEvent(new CustomEvent('gp3d:websocket-ready', { detail: { frameId: frame.frameId, commandId: frame.commandId } }));
+        }
         if (frame.float32View) {
           const totalVCount = frame.vertexCount;
           if (vtxStat) vtxStat.textContent = totalVCount.toLocaleString();
           if (telemVbo) telemVbo.textContent = `${(totalVCount * 32).toLocaleString()} Bytes`;
-
-          fetch(`${basePath}/api/toolbar/execute`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ command: 'NOOP' })
-          })
-            .then((r) => r.json())
-            .then((execData) => {
-              if (execData && execData.document) {
-                syncRenderRegistryFromDoc(execData.document, execData.parts_geometry);
-              }
-              if (telemLatency) telemLatency.textContent = `${(performance.now() - msgStart).toFixed(1)} ms`;
-            })
-            .catch(() => {});
+          refreshSessionSnapshot();
         }
         parser.sendAck(ws, frame.frameId);
       };
     }
+
+    function scheduleReconnect() {
+      if (wsReconnectTimer) return;
+      wsReconnectTimer = setTimeout(() => {
+        wsReconnectTimer = null;
+        connectWS();
+      }, 2000);
+    }
+
+    function waitForWebSocketReady(timeoutMs = 20000) {
+      if (window.gp3dConnectivity.websocketReady) return Promise.resolve(true);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          window.removeEventListener('gp3d:websocket-ready', onReady);
+          reject(new Error(`Geometry WebSocket did not connect within ${Math.round(timeoutMs / 1000)} seconds.`));
+        }, timeoutMs);
+        const onReady = () => {
+          clearTimeout(timer);
+          window.removeEventListener('gp3d:websocket-ready', onReady);
+          resolve(true);
+        };
+        window.addEventListener('gp3d:websocket-ready', onReady, { once: true });
+      });
+    }
+
     connectWS();
+    window.gp3dReady = Promise.all([
+      Promise.resolve(window.gp3dToolbarReady).then((ready) => {
+        if (ready === false || !toolbarUI.manifest) throw new Error(toolbarUI.lastInitError || 'Toolbar manifest did not initialize.');
+        window.gp3dConnectivity.toolbarReady = true;
+        updateConnectionBadge();
+        return true;
+      }),
+      bootstrapSession(),
+      waitForWebSocketReady(),
+    ])
+      .then(() => {
+        updateConnectionBadge();
+        if (!window.gp3dConnectivity.startupReady) throw new Error('Startup components did not all reach the ready state.');
+        return window.gp3dConnectivity;
+      })
+      .catch((error) => {
+        window.gp3dConnectivity.startupReady = false;
+        window.gp3dConnectivity.lastError = String(error?.message || error);
+        updateConnectionBadge();
+        console.error('[GeoParametric3D] Startup initialization incomplete:', error);
+        window.dispatchEvent(new CustomEvent('gp3d:startup-error', { detail: { error: window.gp3dConnectivity.lastError } }));
+        return window.gp3dConnectivity;
+      });
 
     // Render Loop with Diagnostics Telemetry & Tri-Mode Shading Pipeline
     gl.enable(gl.DEPTH_TEST);
@@ -3980,96 +4360,345 @@
     window.addEventListener('resize', () => inputCtrl.updateCamera());
     inputCtrl.updateCamera();
 
+    window._gp3dAnim = {
+      playing: false,
+      time: 0.0,
+      lastTs: 0,
+      recording: false,
+      baseGeometry: new Map(),
+      baseRotations: new Map(),
+      basePositions: new Map(),
+      _recorder: null,
+      _recordStream: null,
+      _recordCanvas: null,
+      _recordFrameId: 0,
+      _recordStopTimer: null,
+      _recordStopPromise: null,
+      _recordResolve: null,
+      _matMul3(a, b) {
+        return a.map((row, r) => row.map((_, c) => row.reduce((sum, value, k) => sum + value * b[k][c], 0)));
+      },
+      _matVec3(m, v) {
+        return m.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2]);
+      },
+      _rotationXYZ(deg) {
+        const [rx, ry, rz] = (deg || [0, 0, 0]).map((v) => Number(v || 0) * Math.PI / 180);
+        const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+        return [
+          [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+          [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+          [-sy, cy * sx, cy * cx],
+        ];
+      },
+      _axisRotation(axis, angleRad) {
+        const length = Math.hypot(Number(axis?.[0] || 0), Number(axis?.[1] || 0), Number(axis?.[2] || 0));
+        if (length < 1e-9) throw new Error('Animation joint has a zero-length axis.');
+        const [x, y, z] = axis.map((v) => Number(v || 0) / length);
+        const c = Math.cos(angleRad), sn = Math.sin(angleRad), t = 1 - c;
+        return [
+          [t*x*x+c, t*x*y-sn*z, t*x*z+sn*y],
+          [t*x*y+sn*z, t*y*y+c, t*y*z-sn*x],
+          [t*x*z-sn*y, t*y*z+sn*x, t*z*z+c],
+        ];
+      },
+      _eulerFromMatrix(m) {
+        const sy = Math.max(-1, Math.min(1, -m[2][0]));
+        const ry = Math.atan2(sy, Math.sqrt(Math.max(0, 1 - sy * sy)));
+        const cy = Math.cos(ry);
+        let rx, rz;
+        if (Math.abs(cy) > 1e-8) { rx = Math.atan2(m[2][1], m[2][2]); rz = Math.atan2(m[1][0], m[0][0]); }
+        else { rx = Math.atan2(-m[1][2], m[1][1]); rz = 0; }
+        return [rx, ry, rz].map((v) => v * 180 / Math.PI);
+      },
+      _ensureBaseGeometry(partId) {
+        if (this.baseGeometry.has(partId)) return this.baseGeometry.get(partId);
+        const rp = renderParts.get(partId);
+        if (!rp?.positions || !rp.positions.length) return null;
+        const base = new Float32Array(rp.positions);
+        this.baseGeometry.set(partId, base);
+        this.basePositions.set(partId, [...(currentDocument?.parts?.[partId]?.position_mm || [0, 0, 0])]);
+        this.baseRotations.set(partId, [...(currentDocument?.parts?.[partId]?.rotation_deg || [0, 0, 0])]);
+        return base;
+      },
+      _uploadAnimatedGeometry(partId, transform) {
+        const rp = renderParts.get(partId);
+        const base = this._ensureBaseGeometry(partId);
+        if (!rp || !base) return false;
+        const output = new Float32Array(base.length);
+        for (let i = 0; i < base.length; i += 8) {
+          const p = transform.point([base[i], base[i + 1], base[i + 2]]);
+          const n = transform.normal([base[i + 3], base[i + 4], base[i + 5]]);
+          output[i] = p[0]; output[i + 1] = p[1]; output[i + 2] = p[2];
+          output[i + 3] = n[0]; output[i + 4] = n[1]; output[i + 5] = n[2];
+          output[i + 6] = base[i + 6]; output[i + 7] = base[i + 7];
+        }
+        rp.positions = output;
+        gl.bindBuffer(gl.ARRAY_BUFFER, rp.vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, output, gl.DYNAMIC_DRAW);
+        return true;
+      },
+      _animateJointPart(partId, joint, tSec, index) {
+        const jointType = String(joint.joint_type || 'rigid').toLowerCase();
+        if (!['revolute', 'slider', 'cylindrical', 'ball', 'pin_slot'].includes(jointType)) return false;
+        const axis = joint.axis || joint.datum_a?.normal || [0, 0, 1];
+        const anchor = joint.anchor_mm || joint.datum_a?.origin || [0, 0, 0];
+        const direction = index % 2 === 0 ? 1 : -1;
+        const angle = (tSec * 0.9 * direction);
+        const amount = Math.sin(tSec * 1.4) * 40.0 * direction;
+        const rotate = ['revolute', 'cylindrical', 'ball'].includes(jointType)
+          ? this._axisRotation(axis, angle) : [[1,0,0],[0,1,0],[0,0,1]];
+        const translate = ['slider', 'cylindrical', 'pin_slot'].includes(jointType)
+          ? axis.map((v) => (Number(v) || 0) * amount) : [0, 0, 0];
+        const origin = anchor.map((v) => Number(v) || 0);
+        const applyVector = (v) => this._matVec3(rotate, v);
+        return this._uploadAnimatedGeometry(partId, {
+          point: (p) => {
+            const rel = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+            const r = applyVector(rel);
+            return [origin[0] + r[0] + translate[0], origin[1] + r[1] + translate[1], origin[2] + r[2] + translate[2]];
+          },
+          normal: (n) => applyVector(n),
+        });
+      },
+      applyFrame(tSec) {
+        const doc = currentDocument;
+        if (!doc?.parts || !renderParts) return;
+        const joints = Array.isArray(doc.joints) ? doc.joints : Object.values(doc.joints || {});
+        if (!joints.length) {
+          const targetId = activePartId;
+          const rp = targetId ? renderParts.get(targetId) : null;
+          const base = targetId ? this._ensureBaseGeometry(targetId) : null;
+          if (!rp || !base) return;
+          let cx = 0, cy = 0, cz = 0, count = 0;
+          for (let i = 0; i < base.length; i += 8) { cx += base[i]; cy += base[i + 1]; cz += base[i + 2]; count++; }
+          if (!count) return;
+          const anchor = [cx / count, cy / count, cz / count];
+          const rotate = this._axisRotation([0, 0, 1], tSec * 0.65);
+          this._uploadAnimatedGeometry(targetId, {
+            point: (p) => { const r = this._matVec3(rotate, [p[0]-anchor[0], p[1]-anchor[1], p[2]-anchor[2]]); return [anchor[0]+r[0], anchor[1]+r[1], anchor[2]+r[2]]; },
+            normal: (n) => this._matVec3(rotate, n),
+          });
+          return;
+        }
+        const animatedParts = new Set();
+        joints.forEach((joint, index) => {
+          const partId = joint.part_b_id || joint.part_b;
+          if (!partId || animatedParts.has(partId) || !doc.parts[partId] || !renderParts.has(partId)) return;
+          animatedParts.add(partId);
+          this._animateJointPart(partId, joint, tSec, index);
+        });
+      },
+      restoreBaseTransforms() {
+        for (const [partId, base] of this.baseGeometry.entries()) {
+          const rp = renderParts.get(partId);
+          if (!rp) continue;
+          rp.positions = new Float32Array(base);
+          gl.bindBuffer(gl.ARRAY_BUFFER, rp.vbo);
+          gl.bufferData(gl.ARRAY_BUFFER, rp.positions, gl.DYNAMIC_DRAW);
+        }
+        for (const [partId, base] of this.baseRotations.entries()) {
+          const rp = renderParts.get(partId);
+          if (rp) { rp.rotation = [...base]; rp.rotation_deg = [...base]; }
+        }
+        for (const [partId, base] of this.basePositions.entries()) {
+          const rp = renderParts.get(partId);
+          if (rp) { rp.position = [...base]; rp.position_mm = [...base]; }
+        }
+        this.baseGeometry.clear();
+        this.baseRotations.clear();
+        this.basePositions.clear();
+      },
+      openRecorderPanel() {
+        const tool = {
+          id: 'animation-viewport-recorder', command: 'ANIMATION_EXPORT_VIDEO',
+          label: 'On-screen Video Recorder', category: 'Animation',
+          tooltip: 'Record the visible CAD viewport as a social-ready video.',
+          schema: [
+            { key: 'record_source', label: 'Recording Source', type: 'select', options: ['Application Tab (full UI)', '3D Viewport only'], default: 'Application Tab (full UI)' },
+            { key: 'social_format', label: 'Social Format', type: 'select', options: ['Landscape 16:9', 'Portrait 9:16', 'Square 1:1'], default: 'Landscape 16:9' },
+            { key: 'duration_seconds', label: 'Duration (seconds)', type: 'select', options: ['10', '15', '30', '60'], default: '15' },
+            { key: 'frame_rate', label: 'Frame Rate', type: 'select', options: ['24', '30', '60'], default: '30' },
+          ],
+        };
+        actionPane.mountToolForm(tool, { social_format: 'Landscape 16:9', duration_seconds: '15', frame_rate: '30' });
+        actionPane.setCommitButtonLabel?.(this.recording ? 'Stop Recording' : 'Start Recording');
+        const nativeMp4 = typeof MediaRecorder !== 'undefined' && (MediaRecorder.isTypeSupported?.('video/mp4;codecs=avc1.42E01E') || MediaRecorder.isTypeSupported?.('video/mp4'));
+        const mp4Ready = nativeMp4 || !!window.gp3dConnectivity?.mp4TranscodeAvailable;
+        actionPane.showStatus(tool, mp4Ready
+          ? 'Records the full application tab (toolbar, viewport and visible panels) or the 3D viewport, then exports social-ready H.264 MP4 (16:9, 9:16 or square). For full UI capture, choose This Tab in the browser share picker.'
+          : 'MP4 export needs FFmpeg on the GeoParametric3D server because this browser records WebM. Install FFmpeg, then reload the application.', mp4Ready ? 'info' : 'error');
+      },
+      async startRecording(settings = {}) {
+        if (this.recording) return { ok: false, error: 'A viewport recording is already active.' };
+        if (typeof MediaRecorder === 'undefined') {
+          return { ok: false, error: 'This browser does not support MediaRecorder.' };
+        }
+        const recordSource = settings.record_source || 'Application Tab (full UI)';
+        const fullTabCapture = recordSource === 'Application Tab (full UI)';
+        if (fullTabCapture && !navigator.mediaDevices?.getDisplayMedia) {
+          return { ok: false, error: 'Full application recording requires browser screen/tab capture (getDisplayMedia). Use 3D Viewport only or a browser that supports tab capture.' };
+        }
+        if (!fullTabCapture && (!canvas || typeof canvas.captureStream !== 'function')) {
+          return { ok: false, error: 'This browser does not support canvas.captureStream() for viewport-only recording.' };
+        }
+        const formats = { 'Landscape 16:9': [1920, 1080], 'Portrait 9:16': [1080, 1920], 'Square 1:1': [1080, 1080] };
+        const [width, height] = formats[settings.social_format] || formats['Landscape 16:9'];
+        const fps = Math.max(12, Math.min(60, Number(settings.frame_rate) || 30));
+        const duration = Math.max(3, Math.min(120, Number(settings.duration_seconds) || 15));
+        const nativeMp4Type = ['video/mp4;codecs=avc1.42E01E', 'video/mp4'].find((type) => MediaRecorder.isTypeSupported?.(type));
+        const webmType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((type) => MediaRecorder.isTypeSupported?.(type));
+        if (!nativeMp4Type && !window.gp3dConnectivity?.mp4TranscodeAvailable) {
+          return { ok: false, error: 'MP4 export is not available yet. Install FFmpeg on the GeoParametric3D server or use a browser with native MP4 MediaRecorder support.' };
+        }
+        if (!nativeMp4Type && !webmType) return { ok: false, error: 'This browser has no supported MediaRecorder video format.' };
+        const recordCanvas = document.createElement('canvas');
+        recordCanvas.width = width; recordCanvas.height = height;
+        const ctx = recordCanvas.getContext('2d', { alpha: false });
+        if (!ctx) return { ok: false, error: 'Could not allocate the video compositor canvas.' };
+        const sketchOverlayCanvas = document.getElementById('gp3d-sketch-overlay');
+        let displayStream = null;
+        let displayVideo = null;
+        if (fullTabCapture) {
+          try {
+            // This call is made directly from the user-triggered Start Recording action.
+            // Ask the browser to share the current tab so the recording contains the
+            // actual on-screen GUI, not just the WebGL canvas.
+            displayStream = await navigator.mediaDevices.getDisplayMedia({
+              video: { frameRate: fps }, audio: false,
+              preferCurrentTab: true, selfBrowserSurface: 'include', surfaceSwitching: 'exclude', systemAudio: 'exclude'
+            });
+            displayVideo = document.createElement('video');
+            displayVideo.muted = true;
+            displayVideo.playsInline = true;
+            displayVideo.srcObject = displayStream;
+            await displayVideo.play();
+          } catch (error) {
+            displayStream?.getTracks?.().forEach((track) => track.stop());
+            return { ok: false, error: `Application-tab capture was not started: ${error?.message || error}. In the browser picker choose This Tab, or select 3D Viewport only.` };
+          }
+        }
+        const drawLayer = (source, dx, dy, dw, dh) => {
+          if (!source) return;
+          const sourceWidth = Number(source.videoWidth || source.width || 0);
+          const sourceHeight = Number(source.videoHeight || source.height || 0);
+          if (!sourceWidth || !sourceHeight) return;
+          const scale = Math.min(dw / sourceWidth, dh / sourceHeight);
+          const outW = sourceWidth * scale, outH = sourceHeight * scale;
+          const x = dx + (dw - outW) / 2, y = dy + (dh - outH) / 2;
+          try { ctx.drawImage(source, x, y, outW, outH); } catch (_) {}
+        };
+        const drawFrame = () => {
+          ctx.fillStyle = '#0b111b'; ctx.fillRect(0, 0, width, height);
+          if (displayVideo) {
+            drawLayer(displayVideo, 0, 0, width, height);
+          } else {
+            drawLayer(canvas, 0, 0, width, height);
+            drawLayer(overlayCanvas, 0, 0, width, height);
+            drawLayer(sketchOverlayCanvas, 0, 0, width, height);
+            if (trackballCanvas) {
+              const rect = trackballCanvas.getBoundingClientRect();
+              const fit = Math.min(width / Math.max(1, container.clientWidth), height / Math.max(1, container.clientHeight));
+              try { ctx.drawImage(trackballCanvas, rect.left * fit, rect.top * fit, rect.width * fit, rect.height * fit); } catch (_) {}
+            }
+          }
+          this._recordFrameId = requestAnimationFrame(drawFrame);
+        };
+        const stream = recordCanvas.captureStream(fps);
+        const mimeType = nativeMp4Type || webmType || '';
+        let recorder;
+        try { recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream); }
+        catch (error) {
+          stream.getTracks().forEach((track) => track.stop());
+          displayStream?.getTracks?.().forEach((track) => track.stop());
+          if (displayVideo) { displayVideo.pause(); displayVideo.srcObject = null; }
+          return { ok: false, error: `Could not initialize the video encoder: ${error.message}` };
+        }
+        this._recordCanvas = recordCanvas; this._recordStream = stream; this._displayStream = displayStream; this._displayVideo = displayVideo; this._recorder = recorder;
+        const displayTrack = displayStream?.getVideoTracks?.()[0];
+        displayTrack?.addEventListener('ended', () => { if (this.recording && this._recorder?.state === 'recording') this._recorder.stop(); }, { once: true });
+        this.recording = true; this._wasPlayingBeforeRecording = this.playing;
+        this.time = 0; this.playing = true; this.lastTs = performance.now(); this.applyFrame(0);
+        const chunks = [];
+        this._recordStopPromise = new Promise((resolve) => { this._recordResolve = resolve; });
+        recorder.ondataavailable = (event) => { if (event.data?.size) chunks.push(event.data); };
+        recorder.onerror = (event) => {
+          const error = event.error || new Error('Browser video recording failed.');
+          actionPane.showStatus('Viewport Recorder', error.message || String(error), 'error');
+        };
+        recorder.onstop = async () => {
+          this.recording = false;
+          if (this._recordStopTimer) clearTimeout(this._recordStopTimer);
+          this._recordStopTimer = null;
+          cancelAnimationFrame(this._recordFrameId); this._recordFrameId = 0;
+          stream.getTracks().forEach((track) => track.stop());
+          this._displayStream?.getTracks?.().forEach((track) => track.stop());
+          if (this._displayVideo) { this._displayVideo.pause(); this._displayVideo.srcObject = null; }
+          this._displayStream = null; this._displayVideo = null;
+          this.playing = !!this._wasPlayingBeforeRecording; this.lastTs = performance.now();
+          if (!this.playing) this.restoreBaseTransforms();
+          const sourceType = recorder.mimeType || mimeType || 'video/webm';
+          let blob = new Blob(chunks, { type: sourceType });
+          let format = sourceType.includes('mp4') ? 'mp4' : 'webm';
+          if (format !== 'mp4') {
+            try {
+              const form = new FormData(); form.append('video', blob, 'gp3d_viewport_capture.webm');
+              const response = await fetch(`${basePath}/api/animation/transcode-mp4`, { method: 'POST', body: form });
+              if (!response.ok) {
+                const errorBody = await response.json().catch(() => ({}));
+                throw new Error(errorBody.error || `MP4 conversion unavailable (HTTP ${response.status})`);
+              }
+              blob = await response.blob(); format = 'mp4';
+            } catch (error) {
+              console.error('[Viewport Recorder] MP4 conversion failed.', error);
+              const webmUrl = URL.createObjectURL(blob);
+              const fallback = document.createElement('a');
+              fallback.href = webmUrl;
+              fallback.download = `GeoParametric3D_${Date.now()}_MP4_conversion_fallback.webm`;
+              document.body.appendChild(fallback); fallback.click();
+              setTimeout(() => { fallback.remove(); URL.revokeObjectURL(webmUrl); }, 3000);
+              const failed = { ok: false, error: `MP4 conversion failed: ${error.message}. The captured video was saved as a WebM fallback instead; it was not mislabeled as MP4.` };
+              this._recordResolve?.(failed);
+              this._recordResolve = null; this._recordStopPromise = null;
+              this._recorder = null; this._recordStream = null; this._recordCanvas = null;
+              actionPane.setCommitButtonLabel?.('Start Recording');
+              actionPane.showStatus('Viewport Recorder', failed.error, 'error');
+              return;
+            }
+          }
+          const objectUrl = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = objectUrl;
+          anchor.download = `GeoParametric3D_${settings.social_format === 'Portrait 9:16' ? 'Portrait' : settings.social_format === 'Square 1:1' ? 'Square' : 'Landscape'}_${Date.now()}.mp4`;
+          document.body.appendChild(anchor); anchor.click();
+          setTimeout(() => { anchor.remove(); URL.revokeObjectURL(objectUrl); }, 3000);
+          const result = { ok: true, format: 'mp4', source: fullTabCapture ? 'Application Tab (full UI)' : '3D Viewport only', width, height, fps, blob };
+          this._recordResolve?.(result);
+          this._recordResolve = null; this._recordStopPromise = null;
+          this._recorder = null; this._recordStream = null; this._recordCanvas = null;
+          actionPane.setCommitButtonLabel?.('Start Recording');
+          actionPane.showStatus('Viewport Recorder', `H.264 MP4 saved (${width} × ${height}, ${fps} FPS).`, 'success');
+        };
+        recorder.start(1000);
+        this._recordStopTimer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, duration * 1000);
+        actionPane.setCommitButtonLabel?.('Stop Recording');
+        return { ok: true, source: fullTabCapture ? 'the full application tab' : 'the 3D viewport', width, height, fps, duration, format: nativeMp4Type ? 'mp4' : 'webm (server converts to MP4)' };
+      },
+      async stopRecording() {
+        if (!this.recording || !this._recorder) return { ok: false, error: 'No viewport recording is active.' };
+        const promise = this._recordStopPromise;
+        if (this._recordStopTimer) clearTimeout(this._recordStopTimer);
+        this._recordStopTimer = null;
+        if (this._recorder.state === 'recording') this._recorder.stop();
+        return promise || { ok: false, error: 'The recorder did not provide a completion promise.' };
+      },
+    };
+
     function render(time) {
       const frameStart = performance.now();
       if (draftState.active && draftState.plane) _renderOverlay();
       gl.depthMask(true);
       gl.disable(gl.BLEND);
-      window._gp3dAnim = {
-      playing: false,
-      time: 0.0,
-      lastTs: 0,
-      recording: false,
-      baseRotations: new Map(),
-      basePositions: new Map(),
-      applyFrame(tSec) {
-        const doc = currentDocument;
-        if (!doc || !doc.parts || !renderParts) return;
-        const joints = Array.isArray(doc.joints) ? doc.joints : Object.values(doc.joints || {});
-        if (!joints.length) {
-          // If no joints committed yet, gently spin active part so user sees live preview
-          const activeId = activePartId;
-          const rp = activeId ? renderParts.get(activeId) : null;
-          const dp = activeId ? doc.parts[activeId] : null;
-          if (rp && dp) {
-            if (!this.baseRotations.has(activeId)) {
-              this.baseRotations.set(activeId, [...(dp.rotation_deg || [0, 0, 0])]);
-            }
-            const b = this.baseRotations.get(activeId);
-            rp.rotation_deg = [b[0], b[1], b[2] + tSec * 45.0];
-          }
-          return;
-        }
-        joints.forEach((j, idx) => {
-          const targetId = j.part_b_id || j.part_b;
-          const dp = doc.parts[targetId];
-          const rp = renderParts.get(targetId);
-          if (!dp || !rp) return;
-          if (!this.baseRotations.has(targetId)) {
-            this.baseRotations.set(targetId, [...(dp.rotation_deg || [0, 0, 0])]);
-          }
-          if (!this.basePositions.has(targetId)) {
-            this.basePositions.set(targetId, [...(dp.position_mm || [0, 0, 0])]);
-          }
-          const br = this.baseRotations.get(targetId);
-          const bp = this.basePositions.get(targetId);
-          const jtype = String(j.joint_type || 'rigid').toLowerCase();
-          const dir = (idx % 2 === 0) ? 1 : -1;
-          if (jtype === 'revolute' || jtype === 'cylindrical' || jtype === 'ball') {
-            const deg = (tSec * 60.0) * dir;
-            rp.rotation_deg = [br[0], br[1], br[2] + deg];
-          } else if (jtype === 'slider' || jtype === 'pin_slot') {
-            const off = Math.sin(tSec * 2.0) * 40.0;
-            rp.position_mm = [bp[0] + off, bp[1], bp[2]];
-          }
-        });
-      },
-      exportVideo() {
-        if (this.recording) return;
-        if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
-          actionPane.showMessage('Video export requires a browser supporting canvas.captureStream() and MediaRecorder.', true);
-          return;
-        }
-        const mimeCandidates = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
-        const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
-        const stream = canvas.captureStream(30);
-        const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-        const chunks = [];
-        this.recording = true;
-        const wasPlaying = this.playing;
-        this.playing = true;
-        this.lastTs = performance.now();
-        actionPane.showMessage('Recording 5-second animation video from viewport...', false);
-        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
-        rec.onstop = () => {
-          this.recording = false;
-          this.playing = wasPlaying;
-          const ext = (mimeType && mimeType.includes('mp4')) ? 'mp4' : 'webm';
-          const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `TruckCAD_animation_${Date.now()}.${ext}`;
-          document.body.appendChild(a);
-          a.click();
-          setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 1000);
-          actionPane.showMessage(`Exported animation video (.${ext}).`, false);
-        };
-        rec.start();
-        setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 5000);
-      }
-    };
-    requestAnimationFrame(render);
+
       frames++;
       if (time - lastTime >= 1000) {
         fpsStat.textContent = frames;
@@ -4145,7 +4774,33 @@
           gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 32, 24);
         }
 
-        if (currentShadingMode === ShadingMode.WIREFRAME) {
+        if (part.isWireframeOnly) {
+          gl.useProgram(wireProgram);
+          gl.uniformMatrix4fv(uWireProjLoc, false, projMatrix);
+          gl.uniformMatrix4fv(uWireViewLoc, false, viewMatrix);
+          if (isPartActive && isSelected) {
+            gl.uniform3f(uWireColorLoc, 0.95, 0.55, 0.05);
+          } else if (part.customColor && Array.isArray(part.customColor)) {
+            gl.uniform3f(uWireColorLoc, part.customColor[0], part.customColor[1], part.customColor[2]);
+          } else {
+            gl.uniform3f(uWireColorLoc, 0.10, 0.88, 1.00);
+          }
+          gl.bindBuffer(gl.ARRAY_BUFFER, part.vbo);
+          const wPos = gl.getAttribLocation(wireProgram, 'position');
+          if (wPos >= 0) {
+            gl.enableVertexAttribArray(wPos);
+            gl.vertexAttribPointer(wPos, 3, gl.FLOAT, false, 32, 0);
+          }
+          if (part.wireIndexCount > 0) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.wireIbo);
+            gl.drawElements(gl.LINES, part.wireIndexCount, gl.UNSIGNED_INT, 0);
+          } else if (part.indexCount > 0) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.ibo);
+            gl.drawElements(gl.LINES, part.indexCount, gl.UNSIGNED_INT, 0);
+          } else {
+            gl.drawArrays(gl.LINES, 0, part.vertexCount);
+          }
+        } else if (currentShadingMode === ShadingMode.WIREFRAME) {
           if (part.wireIndexCount > 0) {
             gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.wireIbo);
             gl.drawElements(gl.LINES, part.wireIndexCount, gl.UNSIGNED_INT, 0);
@@ -4235,67 +4890,6 @@
       // 2D Overlay Pass
       snapOverlay.render();
 
-      // Cross-Section Wireframe Overlay Pass
-      {
-        const xcv = document.getElementById('gp3d-xsec-overlay');
-        const state = window.__gp3dXSecOverlay;
-        if (xcv) {
-          const dpr = window.devicePixelRatio || 1;
-          const rw = Math.max(1, Math.round(window.innerWidth * dpr));
-          const rh = Math.max(1, Math.round(window.innerHeight * dpr));
-          if (xcv.width !== rw || xcv.height !== rh) {
-            xcv.width = rw;
-            xcv.height = rh;
-          }
-          const ctx2 = xcv.getContext('2d');
-          ctx2.clearRect(0, 0, rw, rh);
-          if (state && Array.isArray(state.lines) && state.lines.length && viewMatrix && projMatrix) {
-            const mulP = (x, y, z) => {
-              const vx = viewMatrix[0]*x + viewMatrix[4]*y + viewMatrix[8]*z + viewMatrix[12];
-              const vy = viewMatrix[1]*x + viewMatrix[5]*y + viewMatrix[9]*z + viewMatrix[13];
-              const vz = viewMatrix[2]*x + viewMatrix[6]*y + viewMatrix[10]*z + viewMatrix[14];
-              const vw = viewMatrix[3]*x + viewMatrix[7]*y + viewMatrix[11]*z + viewMatrix[15];
-              const cx = projMatrix[0]*vx + projMatrix[4]*vy + projMatrix[8]*vz + projMatrix[12]*vw;
-              const cy = projMatrix[1]*vx + projMatrix[5]*vy + projMatrix[9]*vz + projMatrix[13]*vw;
-              const cw = projMatrix[3]*vx + projMatrix[7]*vy + projMatrix[11]*vz + projMatrix[15]*vw;
-              if (cw <= 1e-4) return null;
-              return [(cx / cw * 0.5 + 0.5) * rw, (0.5 - cy / cw * 0.5) * rh];
-            };
-            ctx2.save();
-            ctx2.lineCap = 'round';
-            ctx2.lineJoin = 'round';
-            const color = state.selectedKind === 'curve' ? '#38bdf8' : (state.selectedKind === 'slice' ? '#fbbf24' : '#22d3ee');
-            const lw = (state.selectedKind === 'curve' ? 3.5 : (state.selectedKind === 'slice' ? 2.6 : 2.0)) * dpr;
-            ctx2.strokeStyle = color;
-            ctx2.lineWidth = lw;
-            ctx2.shadowColor = color;
-            ctx2.shadowBlur = 6 * dpr;
-            for (const line of state.lines) {
-              const pts = line.points;
-              if (!pts || pts.length < 2) continue;
-              let started = false;
-              ctx2.beginPath();
-              let first2 = null;
-              let last2 = null;
-              for (const p of pts) {
-                const s = mulP(p[0], p[1], p[2]);
-                if (!s) { started = false; continue; }
-                if (!started) { ctx2.moveTo(s[0], s[1]); started = true; first2 = s; }
-                else ctx2.lineTo(s[0], s[1]);
-                last2 = s;
-              }
-              ctx2.stroke();
-              if (state.selectedKind === 'curve' && first2 && last2) {
-                ctx2.fillStyle = '#ffffff';
-                ctx2.beginPath(); ctx2.arc(first2[0], first2[1], 3.5*dpr, 0, Math.PI*2); ctx2.fill();
-                ctx2.beginPath(); ctx2.arc(last2[0], last2[1], 3.5*dpr, 0, Math.PI*2); ctx2.fill();
-              }
-            }
-            ctx2.restore();
-          }
-        }
-      }
-
       // Viridian Arcball Gizmo Pass
       if (trackballGizmo) {
         trackballGizmo.render(viewMatrix);
@@ -4310,6 +4904,7 @@
       }
       const frameDur = performance.now() - frameStart;
       if (telemFrameTime) telemFrameTime.textContent = `${frameDur.toFixed(1)} ms`;
+      requestAnimationFrame(render);
     }
     requestAnimationFrame(render);
 </script>
@@ -4321,7 +4916,6 @@
       <button type="button" id="gp3d-sketch-cancel" style="padding:5px 10px;border-radius:5px;border:1px solid #64748b;background:#1e293b;color:#cbd5e1;font-size:11px;cursor:pointer;">Cancel (Esc)</button>
     </div>
   </div>
-  <canvas id="gp3d-xsec-overlay" style="position:fixed;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;"></canvas>
   <canvas id="gp3d-sketch-overlay" style="display:none;position:fixed;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;cursor:crosshair;"></canvas>
   <div id="gp3d-assembly-bar" role="toolbar" aria-label="Assembly and Joint Overlay">
     <span class="gp3d-assy-label">Assembly Joints</span>
@@ -4335,7 +4929,7 @@
     <button type="button" class="tool-btn gp3d-assy-button" data-joint="pin_slot" aria-pressed="false" title="Pin-Slot (1 Trans + 1 Rot)"><i data-lucide="git-branch" class="tool-icon"></i><span class="tool-text">Pin-Slot</span></button>
     <div data-role="joint-controls" style="display:none;align-items:center;gap:5px;border-left:1px solid var(--border-panel);padding-left:6px;">
       <button type="button" class="tool-btn gp3d-assy-button" data-role="joint-flip" aria-pressed="false" title="Flip joint alignment"><i data-lucide="flip-horizontal" class="tool-icon"></i><span class="tool-text">Flip</span></button>
-      <input type="number" data-role="joint-offset" class="j-offset" step="1" value="0" title="Offset along joint normal (mm)" placeholder="mm" />
+      <input type="number" data-role="joint-offset" class="j-offset" step="1" value="0" title="Offset along joint normal (inches)" placeholder="in" />
       <button type="button" class="tool-btn gp3d-assy-button" data-role="joint-commit" disabled title="Commit joint"><i data-lucide="check" class="tool-icon"></i><span class="tool-text">Commit</span></button>
       <button type="button" class="tool-btn gp3d-assy-button" data-role="joint-cancel" title="Clear joint selection"><i data-lucide="x" class="tool-icon"></i><span class="tool-text">Clear</span></button>
       <span class="j-status" data-role="joint-status"></span>
@@ -4478,8 +5072,9 @@
 
   <script>
     (function _dockAssemblyBar() {
-      let mo = null;
+      let busy = false;
       function attach() {
+        if (busy) return;
         const ribbon = document.getElementById('top-ribbon');
         const assyBar = document.getElementById('gp3d-assembly-bar');
         if (!ribbon || !assyBar) return;
@@ -4487,22 +5082,23 @@
         // Place populated assembly controls directly inside the canonical Assembly tool-group
         const canonicalBtn = ribbon.querySelector('#btn-assy-mode, [data-command="ASSEMBLY_OVERLAY_TOGGLE"]');
         const assyGroup = canonicalBtn ? canonicalBtn.closest('.tool-group') : null;
-        if (assyGroup) {
+        if (!assyGroup || assyBar.parentElement === assyGroup) return;
+
+        busy = true;
+        try {
           canonicalBtn.style.display = 'none';
-          if (assyBar.parentElement !== assyGroup) {
-            if (mo) mo.disconnect();
-            assyGroup.appendChild(assyBar);
-            if (window.lucide?.createIcons) window.lucide.createIcons();
-            const h = ribbon.offsetHeight || 140;
-            document.documentElement.style.setProperty('--ribbon-height', `${h}px`);
-            if (mo) mo.observe(ribbon, { childList: true, subtree: true });
-          }
+          assyGroup.appendChild(assyBar);
+          if (window.lucide?.createIcons) window.lucide.createIcons({ root: assyBar });
+          const h = ribbon.offsetHeight || 140;
+          document.documentElement.style.setProperty('--ribbon-height', `${h}px`);
+        } finally {
+          busy = false;
         }
       }
-      mo = new MutationObserver(() => attach());
       attach();
+      const mo = new MutationObserver(() => attach());
       const ribbon = document.getElementById('top-ribbon');
-      if (ribbon) mo.observe(ribbon, { childList: true, subtree: true });
+      if (ribbon) mo.observe(ribbon, { childList: true });
       window.addEventListener('DOMContentLoaded', attach);
       window.addEventListener('load', attach);
       setTimeout(attach, 400);
@@ -4511,5 +5107,6 @@
     })();
   </script>
   <script type="module" src="./js/electrical_workbench.js"></script>
+  <script type="module" src="./js/component_library_ui.js"></script>
 </body>
 </html>

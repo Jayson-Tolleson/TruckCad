@@ -31,7 +31,8 @@ assert.doesNotMatch(index, /setCommitButtonLabel\?\.\('Commit Sketch'\)/);
 // marking the button finally committed or changing its label.
 assert.match(pane, /await Promise\.resolve\(this\.onExecute\(payload\)\)/);
 assert.match(pane, /result\.status === 'continue'/);
-assert.match(pane, /commitBtn\.textContent = String\(result\.buttonLabel \|\| originalLabel\)/);
+assert.match(pane, /commitBtn\.textContent = String\(result\.buttonLabel \|\| 'Commit Operation'\)/);
+assert.match(pane, /this\.resetCommitButton\(\)/, 'successful sketch commit returns the shared button to its reusable state');
 assert.match(pane, /commitBtn\.textContent = 'Committing…'/);
 
 // Second click reaches authoritative sketch harden endpoint; Cancel still

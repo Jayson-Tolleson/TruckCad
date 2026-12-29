@@ -167,7 +167,7 @@ def shape_from_part(part, cached_shape=None):
         sewing.Perform()
         sewn = sewing.SewedShape()
         try:
-            shell = (TopoDS.Shell_s if hasattr(TopoDS, "Shell_s") else TopoDS.Shell)(sewn)
+            shell = TopoDS.Shell_s(sewn)
         except Exception as exc:
             raise FeatureOperationError(f"Could not sew the selected {mesh_type} into a closed shell.") from exc
         solid = BRepBuilderAPI_MakeSolid(shell).Solid()
@@ -236,6 +236,34 @@ def _edge_is_surface_seam(edge, edge_faces) -> bool:
         return False
 
 
+def _find_seam_edges_via_faces(shape):
+    """Fallback seam-edge detection when TopTools_IndexedDataMapOfShapeListOfShape is absent."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    cast_face = TopoDS.Face_s if hasattr(TopoDS, "Face_s") else TopoDS.Face
+    cast_edge = TopoDS.Edge_s if hasattr(TopoDS, "Edge_s") else TopoDS.Edge
+    seam_edges = []
+    face_exp = TopExp_Explorer(shape, TopAbs_FACE)
+    while face_exp.More():
+        face = cast_face(face_exp.Current())
+        edge_exp = TopExp_Explorer(face, TopAbs_EDGE)
+        while edge_exp.More():
+            edge = cast_edge(edge_exp.Current())
+            try:
+                is_closed_fn = getattr(BRep_Tool, 'IsClosed_s', None) or getattr(BRep_Tool, 'IsClosed', None)
+                if is_closed_fn is not None and is_closed_fn(edge, face):
+                    if not any(edge.IsSame(existing) for existing in seam_edges):
+                        seam_edges.append(edge)
+            except Exception:
+                pass
+            edge_exp.Next()
+        face_exp.Next()
+    return seam_edges
+
+
 def _nearest_subshape(shape, kind: str, point: Sequence[float], tolerance_mm: float):
     from OCP.TopExp import TopExp, TopExp_Explorer
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
@@ -249,18 +277,21 @@ def _nearest_subshape(shape, kind: str, point: Sequence[float], tolerance_mm: fl
 
     # Build edge-to-face adjacency once per pick operation. This lets us ignore
     # periodic seam edges which otherwise win nearest-point ties at pocket rims.
-    # OCP 8.0.x may omit TopTools_IndexedDataMapOfShapeListOfShape or non-_s/
-    # _s TopExp aliases; degrade cleanly to nearest-edge resolution instead of
-    # crashing every edge-based feature (Fillet, Chamfer, Ruled Surface, Loft).
+    # Some OCP builds omit TopTools_IndexedDataMapOfShapeListOfShape; fall back
+    # to scanning face edges with BRep_Tool.IsClosed_s when unavailable.
     edge_face_map = None
+    fallback_seam_edges = None
     if kind == "edge":
         try:
             from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
             edge_face_map = TopTools_IndexedDataMapOfShapeListOfShape()
-            map_fn = getattr(TopExp, "MapShapesAndAncestors_s", None) or getattr(TopExp, "MapShapesAndAncestors")
+            map_fn = getattr(TopExp, "MapShapesAndAncestors_s", None) or getattr(TopExp, "MapShapesAndAncestors", None)
+            if map_fn is None:
+                raise AttributeError("TopExp.MapShapesAndAncestors unavailable")
             map_fn(shape, TopAbs_EDGE, TopAbs_FACE, edge_face_map)
-        except Exception:
+        except (ImportError, AttributeError, TypeError, RuntimeError):
             edge_face_map = None
+            fallback_seam_edges = _find_seam_edges_via_faces(shape)
 
     exp = TopExp_Explorer(shape, top_abs)
     best = None
@@ -268,13 +299,18 @@ def _nearest_subshape(shape, kind: str, point: Sequence[float], tolerance_mm: fl
     nearest_seam_distance = math.inf
     while exp.More():
         candidate = cast(exp.Current())
-        if kind == "edge" and edge_face_map is not None and edge_face_map.Contains(candidate):
-            ancestors = edge_face_map.FindFromKey(candidate)
-            if _edge_is_surface_seam(candidate, ancestors):
-                seam_distance = _distance_vertex_to_shape(point, candidate)
-                nearest_seam_distance = min(nearest_seam_distance, seam_distance)
-                exp.Next()
-                continue
+        is_seam = False
+        if kind == "edge":
+            if edge_face_map is not None and edge_face_map.Contains(candidate):
+                ancestors = edge_face_map.FindFromKey(candidate)
+                is_seam = _edge_is_surface_seam(candidate, ancestors)
+            elif fallback_seam_edges is not None:
+                is_seam = any(candidate.IsSame(se) for se in fallback_seam_edges)
+        if is_seam:
+            seam_distance = _distance_vertex_to_shape(point, candidate)
+            nearest_seam_distance = min(nearest_seam_distance, seam_distance)
+            exp.Next()
+            continue
         distance = _distance_vertex_to_shape(point, candidate)
         if distance < best_distance:
             best, best_distance = candidate, distance
@@ -450,7 +486,7 @@ def _make_ordered_closed_wire(edges, endpoint_tolerance_mm: float = 1e-4):
         return None
     if len(edges) == 1:
         maker = BRepBuilderAPI_MakeWire(edges[0])
-        if maker.IsDone() and (BRep_Tool.IsClosed_s if hasattr(BRep_Tool, "IsClosed_s") else BRep_Tool.IsClosed)(maker.Wire()):
+        if maker.IsDone() and BRep_Tool.IsClosed_s(maker.Wire()):
             return maker.Wire()
         return None
 
@@ -470,7 +506,7 @@ def _make_ordered_closed_wire(edges, endpoint_tolerance_mm: float = 1e-4):
         for reverse_start in (False, True):
             start_edge = edges[start_index]
             if reverse_start:
-                start_edge = (TopoDS.Edge_s if hasattr(TopoDS, "Edge_s") else TopoDS.Edge)(start_edge.Reversed())
+                start_edge = TopoDS.Edge_s(start_edge.Reversed())
             ordered = [start_edge]
             used = {start_index}
             start_point = endpoint_pairs[start_index][1 if reverse_start else 0]
@@ -493,7 +529,7 @@ def _make_ordered_closed_wire(edges, endpoint_tolerance_mm: float = 1e-4):
                     break
                 index, reverse_edge, _near, next_point = best
                 edge = edges[index]
-                ordered.append((TopoDS.Edge_s if hasattr(TopoDS, "Edge_s") else TopoDS.Edge)(edge.Reversed()) if reverse_edge else edge)
+                ordered.append(TopoDS.Edge_s(edge.Reversed()) if reverse_edge else edge)
                 used.add(index)
                 current_point = next_point
             if len(used) != len(edges) or float(np.linalg.norm(current_point - start_point)) > endpoint_tolerance_mm:
@@ -502,7 +538,7 @@ def _make_ordered_closed_wire(edges, endpoint_tolerance_mm: float = 1e-4):
             try:
                 for edge in ordered:
                     maker.Add(edge)
-                if maker.IsDone() and (BRep_Tool.IsClosed_s if hasattr(BRep_Tool, "IsClosed_s") else BRep_Tool.IsClosed)(maker.Wire()):
+                if maker.IsDone() and BRep_Tool.IsClosed_s(maker.Wire()):
                     return maker.Wire()
             except Exception:
                 continue
@@ -558,7 +594,7 @@ def surface_from_selected_edges(
             raise FeatureOperationError("Could not build a valid section wire from one of the selected edges.")
         wire = wire_maker.Wire()
         wires.append(wire)
-        closed_sections.append(bool((BRep_Tool.IsClosed_s if hasattr(BRep_Tool, "IsClosed_s") else BRep_Tool.IsClosed)(wire)))
+        closed_sections.append(bool(BRep_Tool.IsClosed_s(wire)))
 
     if solid and not all(closed_sections):
         raise FeatureOperationError(
@@ -594,7 +630,7 @@ def apply_shell(shape, face_point, thickness_mm: float):
 
     try:
         from OCP.TopTools import TopTools_ListOfShape
-    except (ImportError, AttributeError):
+    except (ImportError, AttributeError, TypeError, RuntimeError):
         result = _apply_shell_offset_fallback(shape, face, thickness)
     else:
         from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid
@@ -804,122 +840,134 @@ def shape_metrics(shape):
     return dims, max(0.0, volume_props.Mass()) / 1000.0, max(0.0, area_props.Mass()) / 100.0, center
 
 
-def extract_cross_sections(
-    shape,
-    axis: str = "Z",
-    start_offset_mm: float = 0.0,
-    count: int = 3,
-    spacing_mm: float = 25.4,
-    end_offset_mm: float | None = None,
-    spacing_mode: str = "Start + N + Spacing",
-    samples_per_edge: int = 16,
-):
-    """Slice an authoritative B-Rep into N section planes and extract curve lines.
+def _intersect_triangle_with_plane(p0, p1, p2, axis_idx: int, offset: float, eps: float = 1e-6):
+    """Return a pair of 3D intersection points where triangle (p0,p1,p2) crosses axis=offset."""
+    pts = (p0, p1, p2)
+    dists = (float(p0[axis_idx]) - offset, float(p1[axis_idx]) - offset, float(p2[axis_idx]) - offset)
+    hits = []
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        da, db = dists[a], dists[b]
+        if abs(da) <= eps and abs(db) <= eps:
+            # Edge lies on plane; emit both endpoints directly
+            return (pts[a], pts[b])
+        if (da > eps and db < -eps) or (da < -eps and db > eps):
+            t = da / (da - db)
+            pa, pb = pts[a], pts[b]
+            hits.append([
+                float(pa[0] + t * (pb[0] - pa[0])),
+                float(pa[1] + t * (pb[1] - pa[1])),
+                float(pa[2] + t * (pb[2] - pa[2])),
+            ])
+        elif abs(da) <= eps:
+            hits.append([float(pts[a][0]), float(pts[a][1]), float(pts[a][2])])
+    # Deduplicate near-identical vertex hits
+    unique = []
+    for h in hits:
+        if not any(
+            abs(h[0] - u[0]) <= 1e-5 and abs(h[1] - u[1]) <= 1e-5 and abs(h[2] - u[2]) <= 1e-5
+            for u in unique
+        ):
+            unique.append(h)
+    if len(unique) >= 2:
+        return (unique[0], unique[1])
+    return None
 
-    Works on both OCP 7.9.x and OCP 8.0.x without TopTools indexed maps.
-    Returns a list of slice dicts containing offset_mm, edge_count, total_length_mm,
-    and per-edge curves (curve_type, length_mm, points).
+
+def compute_cross_section_wireframe(part, axis: str, offset_mm: float):
+    """Compute wireframe line-segment geometry slicing ``part`` at ``axis = offset_mm``.
+
+    Returns ``(vertices_f32_Nx8, indices_u32_2K)`` where every pair of consecutive
+    indices defines one line segment for WebGL ``gl.LINES`` rendering.
+    Tries exact mesh-plane intersection on ``part.mesh_vertices``/``mesh_indices``
+    with optional B-Rep sectioning via OpenCASCADE when available.
     """
-    from OCP.gp import gp_Pnt, gp_Dir, gp_Pln
-    from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopAbs import TopAbs_EDGE
-    from OCP.TopoDS import TopoDS
-    from OCP.BRepAdaptor import BRepAdaptor_Curve
-    from OCP.GeomAbs import (
-        GeomAbs_Line, GeomAbs_Circle, GeomAbs_Ellipse,
-        GeomAbs_BSplineCurve, GeomAbs_BezierCurve,
-    )
-    from OCP.GCPnts import GCPnts_AbscissaPoint
+    import numpy as np
 
-    axis_u = str(axis or "Z").upper()
-    if axis_u not in ("X", "Y", "Z"):
-        raise FeatureOperationError("Cross-section axis must be X, Y, or Z.")
+    axis_upper = str(axis or "Z").upper()
+    if axis_upper not in ("X", "Y", "Z"):
+        raise FeatureOperationError("Cross-section axis must be X, Y or Z.")
+    offset = float(offset_mm)
+    if not math.isfinite(offset):
+        raise FeatureOperationError("Cross-section offset must be finite.")
+    axis_idx = {"X": 0, "Y": 1, "Z": 2}[axis_upper]
+    normal = [1.0 if i == axis_idx else 0.0 for i in range(3)]
 
-    n = int(round(float(count)))
-    if n < 1 or n > 100:
-        raise FeatureOperationError("Section count (N) must be between 1 and 100.")
+    segments = []
 
-    start_val = float(start_offset_mm)
-    if not math.isfinite(start_val):
-        raise FeatureOperationError("Start offset must be finite.")
+    # 1. Try exact OpenCASCADE B-Rep section when an occ_shape is present.
+    occ_shape = getattr(part, "occ_shape", None)
+    if occ_shape is not None:
+        try:
+            from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
+            from OCP.BRepAdaptor import BRepAdaptor_Curve
+            from OCP.TopAbs import TopAbs_EDGE
+            from OCP.TopExp import TopExp_Explorer
+            from OCP.TopoDS import TopoDS
+            from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 
-    mode = str(spacing_mode or "Start + N + Spacing")
-    if mode.startswith("Start -> End") and end_offset_mm is not None:
-        end_val = float(end_offset_mm)
-        if not math.isfinite(end_val):
-            raise FeatureOperationError("End offset must be finite.")
-        if n == 1:
-            offsets = [start_val]
-        else:
-            step = (end_val - start_val) / float(n - 1)
-            offsets = [start_val + i * step for i in range(n)]
-    else:
-        step = float(spacing_mm)
-        if not math.isfinite(step):
-            raise FeatureOperationError("Spacing must be finite.")
-        offsets = [start_val + i * step for i in range(n)]
+            origin = gp_Pnt(offset if axis_idx == 0 else 0.0, offset if axis_idx == 1 else 0.0, offset if axis_idx == 2 else 0.0)
+            direction = gp_Dir(normal[0], normal[1], normal[2])
+            section = BRepAlgoAPI_Section(occ_shape, gp_Pln(origin, direction), False)
+            section.Build()
+            if section.IsDone():
+                sec_shape = section.Shape()
+                cast_edge = TopoDS.Edge_s if hasattr(TopoDS, "Edge_s") else TopoDS.Edge
+                exp = TopExp_Explorer(sec_shape, TopAbs_EDGE)
+                while exp.More():
+                    edge = cast_edge(exp.Current())
+                    curve = BRepAdaptor_Curve(edge)
+                    u0, u1 = float(curve.FirstParameter()), float(curve.LastParameter())
+                    if math.isfinite(u0) and math.isfinite(u1) and u1 > u0:
+                        steps = 24
+                        prev = curve.Value(u0)
+                        prev_pt = [float(prev.X()), float(prev.Y()), float(prev.Z())]
+                        for s in range(1, steps + 1):
+                            u = u0 + (u1 - u0) * (s / steps)
+                            cur = curve.Value(u)
+                            cur_pt = [float(cur.X()), float(cur.Y()), float(cur.Z())]
+                            segments.append((prev_pt, cur_pt))
+                            prev_pt = cur_pt
+                    exp.Next()
+        except Exception:
+            segments = []
 
-    samples = max(2, min(128, int(round(float(samples_per_edge)))))
-    to_edge = TopoDS.Edge_s if hasattr(TopoDS, "Edge_s") else TopoDS.Edge
-    curve_names = {
-        GeomAbs_Line: "LINE",
-        GeomAbs_Circle: "CIRCLE",
-        GeomAbs_Ellipse: "ELLIPSE",
-        GeomAbs_BSplineCurve: "BSPLINE",
-        GeomAbs_BezierCurve: "BEZIER",
-    }
+    # 2. Triangle-mesh plane intersection fallback (always works, including STL/OBJ/primitives).
+    if not segments:
+        verts = getattr(part, "mesh_vertices", None)
+        indices = getattr(part, "mesh_indices", None)
+        if verts is None and hasattr(part, "generate_mesh"):
+            try:
+                verts, indices = part.generate_mesh()
+            except Exception:
+                verts, indices = None, None
+        if verts is not None and len(verts) >= 3:
+            v_arr = np.asarray(verts, dtype=np.float32)
+            if v_arr.ndim == 2 and v_arr.shape[1] >= 3:
+                pos = v_arr[:, :3]
+                if indices is not None and len(indices) >= 3:
+                    idx = np.asarray(indices, dtype=np.int64).reshape(-1)
+                    tri_count = len(idx) // 3
+                    for t in range(tri_count):
+                        i0, i1, i2 = int(idx[3 * t]), int(idx[3 * t + 1]), int(idx[3 * t + 2])
+                        seg = _intersect_triangle_with_plane(pos[i0], pos[i1], pos[i2], axis_idx, offset)
+                        if seg is not None:
+                            segments.append(seg)
+                else:
+                    tri_count = len(pos) // 3
+                    for t in range(tri_count):
+                        seg = _intersect_triangle_with_plane(pos[3 * t], pos[3 * t + 1], pos[3 * t + 2], axis_idx, offset)
+                        if seg is not None:
+                            segments.append(seg)
 
-    axis_dirs = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
-    nx, ny, nz = axis_dirs[axis_u]
-    direction = gp_Dir(nx, ny, nz)
+    if not segments:
+        return np.zeros((0, 8), dtype=np.float32), np.zeros((0,), dtype=np.uint32)
 
-    slices = []
-    for idx, off in enumerate(offsets, start=1):
-        origin = gp_Pnt(nx * off, ny * off, nz * off)
-        plane = gp_Pln(origin, direction)
-        sec = BRepAlgoAPI_Section(shape, plane, False)
-        if hasattr(sec, "Approximation"):
-            sec.Approximation(True)
-        sec.Build()
-        curves = []
-        total_len = 0.0
-        if sec.IsDone():
-            exp = TopExp_Explorer(sec.Shape(), TopAbs_EDGE)
-            e_idx = 0
-            while exp.More():
-                edge = to_edge(exp.Current())
-                e_idx += 1
-                adaptor = BRepAdaptor_Curve(edge)
-                t0 = adaptor.FirstParameter()
-                t1 = adaptor.LastParameter()
-                ctype = curve_names.get(adaptor.GetType(), "CURVE")
-                try:
-                    length_mm = float(GCPnts_AbscissaPoint.Length_s(adaptor)) if hasattr(GCPnts_AbscissaPoint, "Length_s") else float(GCPnts_AbscissaPoint.Length(adaptor))
-                except Exception:
-                    length_mm = 0.0
-                if not math.isfinite(length_mm):
-                    length_mm = 0.0
-                npts = 2 if ctype == "LINE" else samples
-                pts = []
-                for k in range(npts):
-                    u = t0 + (t1 - t0) * (k / float(max(1, npts - 1)))
-                    pnt = adaptor.Value(u)
-                    pts.append([round(float(pnt.X()), 4), round(float(pnt.Y()), 4), round(float(pnt.Z()), 4)])
-                total_len += length_mm
-                curves.append({
-                    "index": e_idx,
-                    "curve_type": ctype,
-                    "length_mm": round(length_mm, 4),
-                    "points": pts,
-                })
-                exp.Next()
-        slices.append({
-            "index": idx,
-            "axis": axis_u,
-            "offset_mm": round(off, 4),
-            "edge_count": len(curves),
-            "total_length_mm": round(total_len, 4),
-            "curves": curves,
-        })
-    return slices
+    out_verts = np.zeros((len(segments) * 2, 8), dtype=np.float32)
+    out_indices = np.arange(len(segments) * 2, dtype=np.uint32)
+    for i, (pa, pb) in enumerate(segments):
+        row = i * 2
+        out_verts[row, 0:3] = pa
+        out_verts[row, 3:6] = normal
+        out_verts[row + 1, 0:3] = pb
+        out_verts[row + 1, 3:6] = normal
+    return out_verts, out_indices

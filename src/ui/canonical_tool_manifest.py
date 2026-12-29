@@ -1004,13 +1004,10 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "row": 3,
         "legacy_ids": ["btn-insp-section"],
         "schema": [
-            {"key": "plane_axis", "label": "Section Axis", "type": "select", "options": ["X", "Y", "Z"], "default": "Z"},
-            {"key": "spacing_mode", "label": "Distribution Mode", "type": "select", "options": ["Start + N + Spacing", "Start -> End (N evenly)"], "default": "Start + N + Spacing"},
-            {"key": "start_offset_mm", "label": "Start Offset (mm)", "type": "number", "default": 0.0, "step": 5.0},
-            {"key": "section_count", "label": "Section Count (N)", "type": "number", "default": 3, "step": 1, "min": 1, "max": 100},
-            {"key": "spacing_mm", "label": "Spacing (mm)", "type": "number", "default": 25.4, "step": 5.0},
-            {"key": "end_offset_mm", "label": "End Offset (mm)", "type": "number", "default": 101.6, "step": 5.0},
-            {"key": "samples_per_edge", "label": "Curve Samples / Edge", "type": "number", "default": 16, "step": 4, "min": 2, "max": 128}
+            {"key": "plane_axis", "label": "Clip Axis", "type": "select", "options": ["X", "Y", "Z"], "default": "Z"},
+            {"key": "start_offset_mm", "label": "Starting Point (mm)", "type": "number", "default": 0.0, "step": 5.0},
+            {"key": "section_count", "label": "Cross Sections (N)", "type": "number", "default": 1, "min": 1, "max": 200, "step": 1},
+            {"key": "spacing_mm", "label": "Spacing (mm)", "type": "number", "default": 25.0, "step": 5.0}
         ]
     },
 
@@ -1452,42 +1449,25 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
         "id": "btn-wire-draw",
         "label": "Wire",
         "category": "Electrical",
-        "tooltip": "Comprehensive wire & 3D wire routing tool (straight runs, S-Bend, L-Bend, U-Loop, Direct)",
+        "tooltip": "Create cylindrical wire/cable run by gauge (24 AWG to 1000 kcmil)",
         "icon": "zap",
         "hotkey": None,
         "command": "WIRE_CREATE",
         "row": 3,
-        "legacy_ids": ["btn-wire-route"],
-        "schema": [
-            {"key": "mode", "label": "Wire / Route Mode", "type": "select", "options": ["Straight Run", "S-Bend", "90-Deg L-Bend", "U-Loop", "Direct"], "default": "Straight Run"},
-            {"key": "gauge", "label": "Wire Gauge", "type": "select", "options": ["24 AWG", "22 AWG", "20 AWG", "18 AWG", "16 AWG", "14 AWG", "12 AWG", "10 AWG", "8 AWG", "6 AWG", "4 AWG", "2 AWG", "1/0 AWG", "2/0 AWG", "4/0 AWG", "250 kcmil", "500 kcmil", "750 kcmil", "1000 kcmil"], "default": "12 AWG"},
-            {"key": "length_mm", "label": "Straight Length (mm)", "type": "number", "default": 300.0, "step": 10.0},
-            {"key": "run_x_mm", "label": "Route Run X (mm)", "type": "number", "default": 220.0, "step": 10.0},
-            {"key": "run_y_mm", "label": "Route Run Y (mm)", "type": "number", "default": 120.0, "step": 10.0},
-            {"key": "run_z_mm", "label": "Route Rise Z (mm)", "type": "number", "default": 60.0, "step": 10.0},
-            {"key": "insulation", "label": "Insulation Color", "type": "select", "options": ["Red (+)", "Black (-)", "Yellow", "Green (GND)", "Blue", "Orange (HV)"], "default": "Red (+)"},
-            {"key": "voltage_rating", "label": "Spec / Rating", "type": "select", "options": ["12V Auto (TXL)", "60V DC", "300V UL", "600V THHN", "1000V EV HV"], "default": "600V THHN"},
-            {"key": "quality", "label": "Route Quality", "type": "select", "options": ["Rough", "Clean", "Mfg"], "default": "Clean"}
-        ]
-    },
-    {
-        "id": "btn-elec-component",
-        "label": "Component",
-        "category": "Electrical",
-        "tooltip": "Add Terminal Lug, Copper Busbar, or Fuse/Relay Block",
-        "icon": "plug",
-        "hotkey": None,
-        "command": "ELEC_COMPONENT_CREATE",
-        "row": 3,
         "legacy_ids": [],
         "schema": [
-            {"key": "kind", "label": "Component", "type": "select", "options": ["Terminal Lug", "Copper Busbar", "Fuse/Relay Block"], "default": "Copper Busbar"},
-            {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 120.0, "step": 5.0},
-            {"key": "width_mm", "label": "Width (mm)", "type": "number", "default": 25.0, "step": 2.0},
-            {"key": "thickness_mm", "label": "Thickness (mm)", "type": "number", "default": 6.0, "step": 1.0}
+            {"key": "gauge", "label": "Wire Gauge", "type": "select", "options": ["24 AWG", "22 AWG", "20 AWG", "18 AWG", "16 AWG", "14 AWG", "12 AWG", "10 AWG", "8 AWG", "6 AWG", "4 AWG", "2 AWG", "1/0 AWG", "2/0 AWG", "4/0 AWG", "250 kcmil", "500 kcmil", "750 kcmil", "1000 kcmil"], "default": "12 AWG"},
+            {"key": "route_style", "label": "Route Style", "type": "select", "options": ["Straight", "S-Bend", "90-Deg L-Bend", "U-Loop", "Direct"], "default": "Straight"},
+            {"key": "length_mm", "label": "Length (mm)", "type": "number", "default": 300.0, "step": 10.0},
+            {"key": "run_x_mm", "label": "Run X (mm)", "type": "number", "default": 220.0, "step": 10.0},
+            {"key": "run_y_mm", "label": "Run Y (mm)", "type": "number", "default": 120.0, "step": 10.0},
+            {"key": "run_z_mm", "label": "Rise Z (mm)", "type": "number", "default": 60.0, "step": 10.0},
+            {"key": "insulation", "label": "Insulation Color", "type": "select", "options": ["Red (+)", "Black (-)", "Yellow", "Green (GND)", "Blue", "Orange (HV)"], "default": "Red (+)"},
+            {"key": "voltage_rating", "label": "Spec / Rating", "type": "select", "options": ["12V Auto (TXL)", "60V DC", "300V UL", "600V THHN", "1000V EV HV"], "default": "600V THHN"},
+            {"key": "quality", "label": "Quality", "type": "select", "options": ["Rough", "Clean", "Mfg"], "default": "Clean"}
         ]
     },
-    # 9. PCB Toolbar (Wire Routing consolidated into Wire; PCB consolidated into PCB Lab)
+    # 9. Harness & PCB Lab
     {
         "id": "btn-wire-bundle",
         "label": "Harness Bundle",
@@ -1505,7 +1485,6 @@ CANONICAL_TOOL_MANIFEST: List[Dict[str, Any]] = [
             {"key": "clamps", "label": "Clamp Count", "type": "number", "default": 3, "step": 1}
         ]
     },
-
 ]
 
 ICON_LIBRARY: str = "lucide"

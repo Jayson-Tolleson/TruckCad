@@ -23,3 +23,13 @@ A live Quart route/browser integration test could not be run in the patching con
 ## Topology note
 
 Face and edge picking here is a tessellation-based approximation for imported triangle meshes. Stable B-Rep topology IDs for true STEP faces/edges still require the importer to pass canonical topology mappings through to the client.
+
+## Assembly / startup / on-screen recorder repair
+
+- Corrected joint alignment and driving workflow wiring in the shared Assembly controller and Action Pane.
+- Added saved-joint manager with drive and delete operations plus Python command transcripts.
+- Prevented successful joint commits from enabling Commit Operation until two fresh viewport datums are selected.
+- Full startup readiness now requires toolbar manifest + authoritative REST snapshot + WebSocket open + initial XBF FULL_SYNC frame.
+- Preserved valid multi-part selection across document snapshots.
+- Added Application Tab (full UI) capture and 3D Viewport-only capture, social aspect ratios, MP4 transcode/fallback handling.
+- Updated feature/sketch tests to validate reusable Commit Operation semantics instead of the obsolete terminal “Committed” label.

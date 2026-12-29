@@ -14,8 +14,6 @@ export class AssemblyTreeUI {
     this.onDeleteNodes = options.onDeleteNodes || (() => {});
     this.onBreakoutPart = options.onBreakoutPart || null;
     this.onDraftObjectSelectionChange = options.onDraftObjectSelectionChange || (() => {});
-    this.onCrossSectionSelect = options.onCrossSectionSelect || (() => {});
-    this.selectedCrossSectionId = null;
 
     // Persist dropdown open/closed state across syncDocument calls
     this.expandedState = new Map([['assy_root', true]]);
@@ -220,39 +218,25 @@ export class AssemblyTreeUI {
   }
 
   _buildFeatureNodes(p) {
-    const raw = (p.features || [])
-      .filter((f) => !String(f.name || '').endsWith(' Feature') && f.type !== `PRIMITIVE_${(p.mesh_type || '').toUpperCase()}`);
-    const byId = new Map();
-    const nodes = raw.map((f) => {
-      const parameters = f.parameters || {};
-      const provisional = !!parameters.provisional;
-      const isDraft = String(f.type || '').startsWith('DRAFT_');
-      const node = {
-        id: f.feature_id,
-        name: provisional ? `${f.name || f.type} · Pending` : (f.name || f.type),
-        type: provisional ? 'DRAFT_PREVIEW' : (isDraft ? 'DRAFT_OBJECT' : (f.type === 'SECTION_SLICE' || f.type === 'SECTION_CURVE' ? f.type : 'FEATURE')),
-        featureType: f.type,
-        parameters,
-        provisional,
-        parentPartId: p.part_id || null,
-        active: false,
-        visible: true,
-        expanded: this.expandedState.get(f.feature_id) ?? false,
-        children: []
-      };
-      byId.set(node.id, node);
-      return node;
-    });
-    const roots = [];
-    for (const node of nodes) {
-      const parentId = node.parameters?.parent_feature_id;
-      if (parentId && byId.has(parentId)) {
-        byId.get(parentId).children.push(node);
-      } else {
-        roots.push(node);
-      }
-    }
-    return roots;
+    return (p.features || [])
+      .filter((f) => !String(f.name || '').endsWith(' Feature') && f.type !== `PRIMITIVE_${(p.mesh_type || '').toUpperCase()}`)
+      .map((f) => {
+        const parameters = f.parameters || {};
+        const provisional = !!parameters.provisional;
+        const isDraft = String(f.type || '').startsWith('DRAFT_');
+        return {
+          id: f.feature_id,
+          name: provisional ? `${f.name || f.type} · Pending` : (f.name || f.type),
+          type: provisional ? 'DRAFT_PREVIEW' : (isDraft ? 'DRAFT_OBJECT' : 'FEATURE'),
+          parameters,
+          provisional,
+          parentPartId: p.part_id || null,
+          active: false,
+          visible: true,
+          expanded: false,
+          children: []
+        };
+      });
   }
 
   syncDocument(docData) {
@@ -432,16 +416,6 @@ export class AssemblyTreeUI {
     // eligible for downstream feature commands until Commit hardens them.
     if (node.type === 'DRAFT_PREVIEW') return;
 
-    if (node.featureType === 'FEAT_XSECTION' || node.type === 'SECTION_SLICE' || node.type === 'SECTION_CURVE') {
-      this.selectedCrossSectionId = node.id;
-      if (node.children && node.children.length > 0 && !this.isExpanded(node.id)) {
-        this.expandedState.set(node.id, true);
-      }
-      this.onCrossSectionSelect(node);
-      this.render();
-      return;
-    }
-
     // Draft entities are independently selectable DAG children. They do not
     // enter the part-selection set used by viewport body operations.
     if (node.type === 'DRAFT_OBJECT') {
@@ -579,9 +553,6 @@ export class AssemblyTreeUI {
     else if (node.type === 'DRAFT_OBJECT') { iconType = 'minus'; typeTag = '[D]'; }
     else if (node.type === 'JOINTS_FOLDER') { iconType = 'link-2'; typeTag = '[J]'; }
     else if (node.type === 'JOINT') { iconType = 'link'; typeTag = '[J]'; }
-    else if (node.featureType === 'FEAT_XSECTION') { iconType = 'scissors'; typeTag = '[XS]'; }
-    else if (node.type === 'SECTION_SLICE') { iconType = 'layers'; typeTag = '[SL]'; }
-    else if (node.type === 'SECTION_CURVE') { iconType = 'minus'; typeTag = '[L]'; }
     else if (node.type === 'FEATURE') { iconType = 'git-branch'; typeTag = '[F]'; }
 
     const tagEl = document.createElement('span');

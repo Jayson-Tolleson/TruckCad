@@ -39,8 +39,6 @@ export class ContextualPaneHost {
       .cp-host-surface::-webkit-scrollbar-thumb{background:var(--border-panel);border-radius:8px;}
       .cp-host-surface::-webkit-scrollbar-track{background:transparent;}
       .cp-host-empty{padding:10px 5px;color:var(--text-muted);font-size:10px;line-height:1.45}
-      #right-drawer.gp3d-pane-tall #action-pane-container.cp-host{flex:2 1 0;min-height:min(58vh,560px);max-height:calc(100vh - var(--panel-top) - 160px);}
-      #action-pane-container.cp-host-tall{flex:2 1 0;min-height:min(58vh,560px);max-height:calc(100vh - var(--panel-top) - 160px);}
     `;
     document.head.appendChild(style);
 
