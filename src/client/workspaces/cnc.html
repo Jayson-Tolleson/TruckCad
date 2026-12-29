@@ -98,6 +98,43 @@
         <div class="program-stats"><div><span>Moves</span><strong id="program-moves">0</strong></div><div><span>Cutting moves</span><strong id="program-cuts">0</strong></div><div><span>Estimated time</span><strong id="program-time">0:00</strong></div><div><span>Program extent</span><strong id="program-bounds">—</strong></div></div>
         <div id="program-diagnostics" class="diagnostics"><div class="diagnostic ok">Program ready.</div></div>
       </div>
+      <section class="panel operator-events-panel">
+        <div class="panel-heading"><div><div class="panel-kicker">PROGRAM CONTROL</div><h2>Tool changes and operator checkpoints</h2></div><label class="toggle-row compact"><span><strong>Optional stops</strong><small>Honor M1 checkpoints</small></span><input id="optional-stops-enabled" type="checkbox" checked></label></div>
+        <div id="operator-event-list" class="operator-event-list"><div class="diagnostic ok">No operator events loaded.</div></div>
+        <div id="operator-checkpoint" class="operator-checkpoint" hidden>
+          <div class="panel-kicker">OPERATOR ACTION REQUIRED</div><h3 id="operator-checkpoint-title">Checkpoint</h3>
+          <p id="operator-checkpoint-detail"></p>
+          <ol id="operator-checkpoint-instructions"></ol>
+          <button class="button button-primary" id="btn-operator-acknowledge">Acknowledge and resume virtual cycle</button>
+        </div>
+      </section>
+      <section class="panel serial-panel">
+        <div class="panel-heading"><div><div class="panel-kicker">PHYSICAL MACHINE TELEMETRY</div><h2>USB / serial monitor</h2></div><span class="micro-tag">READ-ONLY</span></div>
+        <p class="muted">Browser Web Serial where supported. This monitor sends only the GRBL real-time status query (?) and does not stream G-code or command motion.</p>
+        <div class="field-grid two-fields">
+          <label>Baud rate<select id="serial-baud"><option>115200</option><option>250000</option><option>57600</option><option>38400</option><option>19200</option><option>9600</option></select></label>
+          <label class="toggle-row compact"><span><strong>Mirror telemetry</strong><small>Display reported position on virtual machine</small></span><input id="serial-mirror" type="checkbox"></label>
+        </div>
+        <div class="button-row"><button class="button button-secondary" id="btn-serial-connect">Connect USB / serial</button><button class="button button-quiet" id="btn-serial-disconnect">Disconnect</button></div>
+        <div class="serial-status-grid">
+          <div><span>Connection</span><strong id="serial-connection-status">Not connected</strong></div>
+          <div><span>Controller state</span><strong id="serial-state">—</strong></div>
+          <div><span>Position (work coordinates when reported)</span><strong id="serial-position">—</strong></div>
+          <div><span>Feed / spindle</span><strong><span id="serial-feed">—</span> mm/min · <span id="serial-rpm">—</span> RPM</strong></div>
+        </div>
+      </section>
+      <section class="panel hobbing-panel">
+        <div class="panel-heading"><div><div class="panel-kicker">FOURTH-AXIS / SYNCHRONIZED ROTARY</div><h2>Gear hobbing ratio</h2></div><span class="micro-tag">KINEMATICS ONLY</span></div>
+        <div class="field-grid three-fields">
+          <label>Gear teeth<input id="hob-teeth" type="number" min="6" max="1000" value="40"></label>
+          <label>Hob starts<input id="hob-starts" type="number" min="1" max="12" value="1"></label>
+          <label>Hob RPM<input id="hob-rpm" type="number" min="1" max="30000" value="1000"></label>
+        </div>
+        <label class="field-label">Workpiece rotary direction<select id="hob-direction"><option value="">Choose direction explicitly</option><option value="same">Same direction</option><option value="opposite">Opposite direction</option></select></label>
+        <button class="button button-secondary" id="btn-hob-calculate">Calculate synchronization ratio</button>
+        <p id="hob-result" class="hob-result">No synchronization ratio calculated.</p>
+        <div id="hob-warnings" class="diagnostics"></div>
+      </section>
       <p class="fidelity-note"><strong>Stock simulation:</strong> the first machining model uses a 2.5D height-field stock-removal approximation for three-axis top-facing cuts. It preserves the CAD part and never modifies the source geometry. Full arbitrary 3D voxel/B-rep cutting, fixtures, turning and kinematic verification are staged extensions.</p>
     </section>
   </main>
