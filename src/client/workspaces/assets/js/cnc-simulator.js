@@ -199,6 +199,10 @@ export class CncMachineSimulator {
     if (!this.program?.segments?.length || this.finished) return;
     this.pause();
     const segment = this.program.segments[this.segmentIndex];
+    if (this.options.beforeSegment?.(segment, this.segmentIndex) === true) {
+      this.report();
+      return;
+    }
     this.applySegment(segment);
     this.segmentIndex += 1;
     if (this.segmentIndex >= this.program.segments.length) this.finished = true;
@@ -254,6 +258,11 @@ export class CncMachineSimulator {
     const dt = this.lastFrame ? Math.min(0.08, (timestamp - this.lastFrame) / 1000) : 0.016;
     this.lastFrame = timestamp;
     const segment = this.program?.segments?.[this.segmentIndex];
+    if (segment && this.options.beforeSegment?.(segment, this.segmentIndex) === true) {
+      this.playing = false;
+      this.report();
+      return;
+    }
     if (!segment) {
       this.playing = false;
       this.finished = true;
