@@ -150,6 +150,7 @@ export class CncMachineSimulator {
   setProgram(parsed) {
     this.pause();
     this.program = parsed;
+    this.toolTable = parsed?.toolTable || {};
     this.segmentIndex = 0;
     this.segmentProgress = 0;
     this.finished = false;
@@ -213,6 +214,15 @@ export class CncMachineSimulator {
   resolveTool(number) {
     const toolNumber = Math.max(1, Math.round(Number(number) || this.config.tool.number || 1));
     if (toolNumber === Number(this.config.tool.number)) return { ...this.config.tool, number: toolNumber };
+    const custom = this.toolTable?.[toolNumber];
+    if (custom) return {
+      ...custom,
+      number: toolNumber,
+      name: custom.name || `Tool T${toolNumber}`,
+      type: custom.type || 'flat',
+      diameter: Number(custom.diameter) > 0 ? Number(custom.diameter) : 6,
+      includedAngle: Number(custom.includedAngle) || 90
+    };
     const preset = BUILTIN_TOOLS.find(tool => tool.number === toolNumber);
     return preset ? { ...preset } : { ...this.config.tool, number: toolNumber, name: `${this.config.tool.name} (T${toolNumber})` };
   }
