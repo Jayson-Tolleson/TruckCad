@@ -92,7 +92,92 @@ export class SnapOverlay2D {
     // 2. Render active hover marker
     if (this.hoverHit) {
       this.drawPrimitiveOverlay(this.hoverHit, '#ffea00', false);
+      const snap = this.hoverHit.smartSnap || (
+        (this.hoverHit.snapType === 'center' || this.hoverHit.snapType === 'intersection' || this.hoverHit.snapType === 'midpoint')
+          ? { snapType: this.hoverHit.snapType, snapLabel: this.hoverHit.snapLabel, point: this.hoverHit.snapPoint || this.hoverHit.point }
+          : null
+      );
+      if (snap && snap.point) {
+        this.drawSmartSnapMarker(snap);
+      }
     }
+  }
+
+  drawSmartSnapMarker(snap) {
+    const pt = this.worldToScreen(snap.point);
+    if (!pt) return;
+    const ctx = this.ctx;
+    const type = snap.snapType || 'vertex';
+    const colors = {
+      center: '#00e5ff',
+      intersection: '#ff6d00',
+      midpoint: '#00e676',
+      vertex: '#ffea00'
+    };
+    const labels = {
+      center: 'Center',
+      intersection: 'Intersection',
+      midpoint: 'Midpoint',
+      vertex: 'Vertex'
+    };
+    const color = colors[type] || '#ffea00';
+    const label = snap.snapLabel || labels[type] || type;
+    const x = pt.x;
+    const y = pt.y;
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2.2;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 9;
+
+    if (type === 'center') {
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 12, y); ctx.lineTo(x + 12, y);
+      ctx.moveTo(x, y - 12); ctx.lineTo(x, y + 12);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else if (type === 'intersection') {
+      ctx.beginPath();
+      ctx.moveTo(x - 8, y - 8); ctx.lineTo(x + 8, y + 8);
+      ctx.moveTo(x + 8, y - 8); ctx.lineTo(x - 8, y + 8);
+      ctx.stroke();
+    } else if (type === 'midpoint') {
+      ctx.beginPath();
+      ctx.moveTo(x, y - 9);
+      ctx.lineTo(x + 8, y + 7);
+      ctx.lineTo(x - 8, y + 7);
+      ctx.closePath();
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Compact snap badge label next to marker
+    ctx.shadowBlur = 0;
+    ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+    const tw = ctx.measureText(label).width;
+    const bx = x + 13;
+    const by = y - 16;
+    ctx.fillStyle = 'rgba(13, 17, 23, 0.88)';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(bx, by, tw + 10, 18, 4) : ctx.rect(bx, by, tw + 10, 18);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText(label, bx + 5, by + 13);
+    ctx.restore();
   }
 
   drawPrimitiveOverlay(hit, color, isSelected) {

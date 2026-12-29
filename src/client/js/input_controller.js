@@ -110,6 +110,9 @@ export class InputController {
     this.faceGroupCache = new Map();
     this.currentFilter = 'part';
     this.csnapEnabled = true;
+    this.smartSnapRadiusPx = 14;
+    this.lastSmartSnap = null;
+    this._smartSnapCache = new WeakMap();
     this.selectedEntities = [];
     
     this.viewMatrix = new Float32Array(16);
@@ -787,8 +790,8 @@ export class InputController {
   }
 
   raycastHover(e) {
+    const hit = this.performRaycast(e);
     if (this.onHoverChange) {
-      const hit = this.performRaycast(e);
       this.onHoverChange(hit);
     }
   }
@@ -797,8 +800,8 @@ export class InputController {
     const rect = this.canvas.getBoundingClientRect();
     const clientX = e.clientX - rect.left;
     const clientY = e.clientY - rect.top;
-    const w = this.canvas.width || rect.width;
-    const h = this.canvas.height || rect.height;
+    const w = rect.width || this.canvas.width;
+    const h = rect.height || this.canvas.height;
 
     const xNdc = (2.0 * clientX) / w - 1.0;
     const yNdc = -(2.0 * clientY) / h + 1.0;
@@ -838,11 +841,236 @@ export class InputController {
           bestHit = hit;
         }
       }
+      const smartSnap = this.csnapEnabled
+        ? this._findSmartSnap(clientX, clientY, rayOrigin, rayDir, rect)
+        : null;
+      this.lastSmartSnap = smartSnap;
+      if (smartSnap) {
+        if (bestHit) {
+          bestHit.smartSnap = smartSnap;
+          bestHit.snapType = smartSnap.snapType;
+          bestHit.snapPoint = smartSnap.point;
+          const filter = (this.currentFilter || 'part').toLowerCase();
+          if (filter === 'vertex' || filter === 'edge' || filter === 'line' || filter === 'smart') {
+            bestHit.point = smartSnap.point;
+          }
+          return bestHit;
+        }
+        return {
+          type: smartSnap.snapType,
+          primitiveType: smartSnap.snapType,
+          snapType: smartSnap.snapType,
+          snapLabel: smartSnap.snapLabel,
+          entityId: smartSnap.entityId,
+          subEntityId: smartSnap.subEntityId,
+          subIndex: -1,
+          point: smartSnap.point,
+          snapPoint: smartSnap.point,
+          distance: smartSnap.distance,
+          smartSnap
+        };
+      }
       return bestHit;
     }
 
     if (!this.geometryPositions || this.geometryPositions.length === 0) return null;
-    return this._raycastBuffer(rayOrigin, rayDir, this.geometryPositions, this.geometryIndices, 'part_001');
+    const hit = this._raycastBuffer(rayOrigin, rayDir, this.geometryPositions, this.geometryIndices, 'part_001');
+    const smartSnap = this.csnapEnabled
+      ? this._findSmartSnap(clientX, clientY, rayOrigin, rayDir, rect)
+      : null;
+    this.lastSmartSnap = smartSnap;
+    if (smartSnap) {
+      if (hit) {
+        hit.smartSnap = smartSnap;
+        hit.snapType = smartSnap.snapType;
+        hit.snapPoint = smartSnap.point;
+        const filter = (this.currentFilter || 'part').toLowerCase();
+        if (filter === 'vertex' || filter === 'edge' || filter === 'line' || filter === 'smart') {
+          hit.point = smartSnap.point;
+        }
+        return hit;
+      }
+      return {
+        type: smartSnap.snapType,
+        primitiveType: smartSnap.snapType,
+        snapType: smartSnap.snapType,
+        snapLabel: smartSnap.snapLabel,
+        entityId: smartSnap.entityId,
+        subEntityId: smartSnap.subEntityId,
+        subIndex: -1,
+        point: smartSnap.point,
+        snapPoint: smartSnap.point,
+        distance: smartSnap.distance,
+        smartSnap
+      };
+    }
+    return hit;
+  }
+
+  _worldToScreenForSnap(point3D, rect) {
+    if (!this.viewMatrix || !this.projMatrix || !rect) return null;
+    const pv = new Float32Array(16);
+    Matrix4.multiply(pv, this.projMatrix, this.viewMatrix);
+    const clip = [0, 0, 0, 0];
+    Matrix4.transformVec4(clip, [point3D[0], point3D[1], point3D[2], 1.0], pv);
+    if (clip[3] <= 0) return null;
+    const ndcX = clip[0] / clip[3];
+    const ndcY = clip[1] / clip[3];
+    return {
+      x: ((ndcX + 1.0) * 0.5) * rect.width,
+      y: ((1.0 - ndcY) * 0.5) * rect.height
+    };
+  }
+
+  _segmentIntersection3D(a0, a1, b0, b1, tol = 1e-2) {
+    const d1 = [a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]];
+    const d2 = [b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]];
+    const r = [a0[0] - b0[0], a0[1] - b0[1], a0[2] - b0[2]];
+    const a = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2];
+    const e = d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2];
+    if (a < 1e-9 || e < 1e-9) return null;
+    const b = d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2];
+    const denom = a * e - b * b;
+    // Skip parallel or nearly collinear segments
+    if (denom < 1e-6 * a * e) return null;
+    const c = d1[0] * r[0] + d1[1] * r[1] + d1[2] * r[2];
+    const f = d2[0] * r[0] + d2[1] * r[1] + d2[2] * r[2];
+    const s = (b * f - c * e) / denom;
+    const t = (a * f - b * c) / denom;
+    if (s < 0.02 || s > 0.98 || t < 0.02 || t > 0.98) return null;
+    const p1 = [a0[0] + s * d1[0], a0[1] + s * d1[1], a0[2] + s * d1[2]];
+    const p2 = [b0[0] + t * d2[0], b0[1] + t * d2[1], b0[2] + t * d2[2]];
+    if (Math.hypot(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]) > tol) return null;
+    return [(p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5, (p1[2] + p2[2]) * 0.5];
+  }
+
+  _buildSmartSnapCandidates(partId, pos, indices) {
+    if (!pos) return [];
+    const cached = this._smartSnapCache.get(pos);
+    if (cached && cached.partId === partId && cached.len === pos.length) {
+      return cached.candidates;
+    }
+
+    const candidates = [];
+    const seen = new Set();
+    const addCandidate = (snapType, snapLabel, priority, point, suffix) => {
+      if (!point || point.length < 3 || !Number.isFinite(point[0]) || !Number.isFinite(point[1]) || !Number.isFinite(point[2])) return;
+      const key = `${snapType}:${Math.round(point[0] * 100)},${Math.round(point[1] * 100)},${Math.round(point[2] * 100)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      candidates.push({
+        snapType,
+        snapLabel,
+        priority,
+        entityId: partId,
+        subEntityId: `${snapType}_${suffix}`,
+        point
+      });
+    };
+
+    const topology = this._getFaceTopology(partId, pos, indices);
+    const groups = topology && Array.isArray(topology.groups) ? topology.groups : [];
+    const allEdges = [];
+
+    groups.forEach((group, gIdx) => {
+      const edges = Array.isArray(group.boundary_edges) ? group.boundary_edges : [];
+      if (!edges.length) return;
+
+      // Accumulate unique vertices on this planar/coplanar face group for centroid & circle-center inference
+      const faceVerts = [];
+      const vertKeys = new Set();
+      edges.forEach(([p0, p1], eIdx) => {
+        allEdges.push([p0, p1]);
+        addCandidate('vertex', 'Vertex', 1, p0, `${gIdx}_${eIdx}_a`);
+        addCandidate('vertex', 'Vertex', 1, p1, `${gIdx}_${eIdx}_b`);
+        addCandidate('midpoint', 'Midpoint', 4, [
+          (p0[0] + p1[0]) * 0.5,
+          (p0[1] + p1[1]) * 0.5,
+          (p0[2] + p1[2]) * 0.5
+        ], `${gIdx}_${eIdx}`);
+
+        [p0, p1].forEach((pt) => {
+          const vk = `${Math.round(pt[0] * 100)},${Math.round(pt[1] * 100)},${Math.round(pt[2] * 100)}`;
+          if (!vertKeys.has(vk)) {
+            vertKeys.add(vk);
+            faceVerts.push(pt);
+          }
+        });
+      });
+
+      // Face / ring center (works for circular holes, cylinder caps, rectangles, polygons)
+      if (faceVerts.length >= 3) {
+        let cx = 0, cy = 0, cz = 0;
+        for (const v of faceVerts) { cx += v[0]; cy += v[1]; cz += v[2]; }
+        cx /= faceVerts.length; cy /= faceVerts.length; cz /= faceVerts.length;
+        addCandidate('center', 'Center', 3, [cx, cy, cz], `face_${gIdx}`);
+      }
+
+      // Compute planar edge-edge intersections within this group (bounded for responsiveness)
+      const cap = Math.min(edges.length, 64);
+      for (let i = 0; i < cap; i++) {
+        for (let j = i + 1; j < cap; j++) {
+          const hitPt = this._segmentIntersection3D(edges[i][0], edges[i][1], edges[j][0], edges[j][1]);
+          if (hitPt) {
+            addCandidate('intersection', 'Intersection', 2, hitPt, `${gIdx}_${i}_${j}`);
+          }
+        }
+      }
+    });
+
+    // Also detect intersections across nearby non-coplanar boundary edges (bounded cap)
+    const crossCap = Math.min(allEdges.length, 96);
+    for (let i = 0; i < crossCap; i++) {
+      for (let j = i + 1; j < crossCap; j++) {
+        const hitPt = this._segmentIntersection3D(allEdges[i][0], allEdges[i][1], allEdges[j][0], allEdges[j][1], 5e-2);
+        if (hitPt) {
+          addCandidate('intersection', 'Intersection', 2, hitPt, `x_${i}_${j}`);
+        }
+      }
+    }
+
+    this._smartSnapCache.set(pos, { partId, len: pos.length, candidates });
+    return candidates;
+  }
+
+  _findSmartSnap(clientX, clientY, rayOrigin, rayDir, rect) {
+    const radiusPx = this.smartSnapRadiusPx || 14;
+    const sources = [];
+    if (this.renderPartsMap && this.renderPartsMap.size > 0) {
+      for (const [pid, part] of this.renderPartsMap.entries()) {
+        if (part.visible === false || !part.positions) continue;
+        sources.push([pid, part.positions, part.indices]);
+      }
+    } else if (this.geometryPositions && this.geometryPositions.length > 0) {
+      sources.push(['part_001', this.geometryPositions, this.geometryIndices]);
+    }
+    if (!sources.length) return null;
+
+    let best = null;
+    for (const [pid, pos, indices] of sources) {
+      const candidates = this._buildSmartSnapCandidates(pid, pos, indices);
+      for (const cand of candidates) {
+        const sp = this._worldToScreenForSnap(cand.point, rect);
+        if (!sp) continue;
+        const pxDist = Math.hypot(sp.x - clientX, sp.y - clientY);
+        if (pxDist > radiusPx) continue;
+        const delta = [cand.point[0] - rayOrigin[0], cand.point[1] - rayOrigin[1], cand.point[2] - rayOrigin[2]];
+        const depth = delta[0] * rayDir[0] + delta[1] * rayDir[1] + delta[2] * rayDir[2];
+        if (depth <= 0) continue;
+
+        if (!best ||
+            cand.priority < best.priority ||
+            (cand.priority === best.priority && pxDist < best.pxDist - 0.5) ||
+            (cand.priority === best.priority && Math.abs(pxDist - best.pxDist) <= 0.5 && depth < best.distance)) {
+          best = {
+            ...cand,
+            pxDist,
+            distance: depth
+          };
+        }
+      }
+    }
+    return best;
   }
 
   _raycastBuffer(rayOrigin, rayDir, pos, indices, partId = 'part_001') {

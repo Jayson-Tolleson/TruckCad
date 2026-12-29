@@ -950,12 +950,6 @@
       return null;
     }
 
-    window.gp3dApplyCommandResponse = (data) => {
-      if (!data || !data.document) return;
-      currentDocument = data.document;
-      if (data.part_id) activePartId = data.part_id;
-      syncRenderRegistryFromDoc(data.document, data.parts_geometry);
-    };
     function syncRenderRegistryFromDoc(doc, partsGeometry) {
       if (!doc || !doc.parts) return;
       currentDocument = doc;
@@ -1001,11 +995,6 @@
         rpart.scale = pdata.scale || rpart.scale;
         rpart.material = pdata.material || rpart.material;
         rpart.density = pdata.density || rpart.density;
-        rpart.isWireframeOnly = (
-          pdata.mesh_type === 'wireframe' ||
-          pdata.params?.is_wireframe_only === true ||
-          pdata.params?.is_cross_section === true
-        );
 
         if (partsGeometry && partsGeometry[pid]) {
           const geom = partsGeometry[pid];
@@ -1023,27 +1012,20 @@
             gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.ibo);
             gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iArray, gl.DYNAMIC_DRAW);
 
-            if (rpart.isWireframeOnly) {
-              // Indices are already pairs of endpoints for gl.LINES
-              rpart.wireIndexCount = rpart.indexCount;
-              gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.wireIbo);
-              gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iArray, gl.DYNAMIC_DRAW);
-            } else {
-              // Build wireframe line index buffer (triangle edges v0-v1, v1-v2, v2-v0)
-              const wireIdx = new Uint32Array(rpart.indexCount * 2);
-              let wCount = 0;
-              for (let t = 0; t < rpart.indexCount; t += 3) {
-                wireIdx[wCount++] = iArray[t];
-                wireIdx[wCount++] = iArray[t + 1];
-                wireIdx[wCount++] = iArray[t + 1];
-                wireIdx[wCount++] = iArray[t + 2];
-                wireIdx[wCount++] = iArray[t + 2];
-                wireIdx[wCount++] = iArray[t];
-              }
-              rpart.wireIndexCount = wCount;
-              gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.wireIbo);
-              gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, wireIdx, gl.DYNAMIC_DRAW);
+            // Build wireframe line index buffer (triangle edges v0-v1, v1-v2, v2-v0)
+            const wireIdx = new Uint32Array(rpart.indexCount * 2);
+            let wCount = 0;
+            for (let t = 0; t < rpart.indexCount; t += 3) {
+              wireIdx[wCount++] = iArray[t];
+              wireIdx[wCount++] = iArray[t + 1];
+              wireIdx[wCount++] = iArray[t + 1];
+              wireIdx[wCount++] = iArray[t + 2];
+              wireIdx[wCount++] = iArray[t + 2];
+              wireIdx[wCount++] = iArray[t];
             }
+            rpart.wireIndexCount = wCount;
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rpart.wireIbo);
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, wireIdx, gl.DYNAMIC_DRAW);
           }
         }
       }
@@ -1055,9 +1037,6 @@
           if (pr.opacity !== undefined) rp.opacity = Math.max(0.05, Math.min(1.0, Number(pr.opacity)));
           const rgb = _hexToRgbNorm(pr.color_hex);
           if (rgb) rp.customColor = rgb;
-          else if (Array.isArray(pr.color) && pr.color.length >= 3) {
-            rp.customColor = [Number(pr.color[0]), Number(pr.color[1]), Number(pr.color[2])];
-          }
           if (pr.metallic !== undefined) rp.metallic = Number(pr.metallic);
           if (pr.roughness !== undefined) rp.roughness = Number(pr.roughness);
           rp.caseHardened = !!pr.case_hardened;
@@ -1241,6 +1220,71 @@
 
     // Active sub-entity feature selection is owned by the CAD pane lifecycle.
     let featurePickState = null;
+    // CSnap point-and-click Move / Translate state (base -> target)
+    let movePickState = null;
+    function _clearMovePickState() {
+      movePickState = null;
+      const hint = actionPane.container?.querySelector('#gp3d-move-pick-hint');
+      if (hint) hint.textContent = 'Click "Pick Points (CSnap)" to move base point → target point, or type deltas above.';
+      const btn = actionPane.container?.querySelector('#gp3d-move-pick-btn');
+      if (btn) btn.textContent = 'Pick Points (CSnap)';
+    }
+    function _setMoveDeltaInputs(dx, dy, dz) {
+      const form = actionPane.container?.querySelector('.action-form');
+      if (!form) return;
+      const setVal = (key, mmVal) => {
+        const input = form.querySelector(`[data-key="${key}"], [name="${key}"]`);
+        if (!input) return;
+        const unit = (typeof actionPane.getDisplayUnit === 'function' ? actionPane.getDisplayUnit() : 'mm');
+        const factor = (unit === 'in' || unit === 'inch' || unit === 'inches') ? (1 / 25.4) : 1;
+        const displayVal = Number((mmVal * factor).toFixed(4));
+        input.value = String(displayVal);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      setVal('dx_mm', dx);
+      setVal('dy_mm', dy);
+      setVal('dz_mm', dz);
+    }
+    function _mountMovePickUI(tool) {
+      const form = actionPane.container?.querySelector('.action-form');
+      if (!form || form.querySelector('#gp3d-move-pick-box')) return;
+      const box = document.createElement('div');
+      box.id = 'gp3d-move-pick-box';
+      box.style.cssText = 'margin:8px 0;padding:8px 9px;border:1px solid rgba(0,229,255,.35);border-radius:6px;background:rgba(0,229,255,.07);display:flex;flex-direction:column;gap:6px;';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'gp3d-move-pick-btn';
+      btn.textContent = 'Pick Points (CSnap)';
+      btn.style.cssText = 'width:100%;padding:6px 8px;border-radius:4px;border:1px solid #00e5ff;background:rgba(0,229,255,.16);color:#e0f2fe;font-size:11px;font-weight:700;cursor:pointer;';
+      const hint = document.createElement('div');
+      hint.id = 'gp3d-move-pick-hint';
+      hint.style.cssText = 'font-size:10px;line-height:1.4;color:var(--text-muted);';
+      hint.textContent = 'Click "Pick Points (CSnap)" to move base point → target point, or type deltas above.';
+      btn.addEventListener('click', () => {
+        if (!activePartId) {
+          hint.textContent = 'Select a part to move first, then click Pick Points (CSnap).';
+          hint.style.color = '#fca5a5';
+          return;
+        }
+        if (movePickState) {
+          _clearMovePickState();
+          assemblyOverlay.clearMoveGhost();
+          return;
+        }
+        movePickState = { partId: activePartId, stage: 'from', from: null, to: null };
+        if (inputCtrl) {
+          inputCtrl.csnapEnabled = true;
+          inputCtrl.setFilter('vertex');
+        }
+        btn.textContent = 'Cancel Point Pick';
+        hint.style.color = '#7dd3fc';
+        hint.textContent = `Step 1/2: Click a CSnap base point (Vertex, Center, Intersection, Midpoint) on ${currentDocument?.parts?.[activePartId]?.name || activePartId}.`;
+      });
+      box.appendChild(btn);
+      box.appendChild(hint);
+      const slot = form.querySelector('#action-pane-result-slot');
+      if (slot) form.insertBefore(box, slot); else form.appendChild(box);
+    }
 
     // Action Pane Controller. Joint tool callbacks are connected after the
     // CAD pane is constructed; the controller itself is shared by the ribbon
@@ -1294,6 +1338,7 @@
         if (activePartId && !merged.part_id) merged.part_id = activePartId;
         if (selectedPartIds.size > 0 && !merged.part_ids) merged.part_ids = Array.from(selectedPartIds);
         // Live Ghost Preview for Move / Translate before committing!
+        if (cmd === 'TRANSFORM_MOVE') _mountMovePickUI(actionPane.activeTool);
         if (cmd === 'TRANSFORM_MOVE' && activePartId) {
           assemblyOverlay.setMoveGhost({
             partId: activePartId,
@@ -1715,7 +1760,16 @@
             merged.face_id = selFace.faceId;
           }
         }
-        if (cmd === 'TRANSFORM_MOVE') assemblyOverlay.clearMoveGhost();
+        if (cmd === 'TRANSFORM_MOVE') {
+          if (movePickState && movePickState.from && movePickState.to) {
+            merged.part_id = movePickState.partId || merged.part_id;
+            merged.dx_mm = movePickState.to[0] - movePickState.from[0];
+            merged.dy_mm = movePickState.to[1] - movePickState.from[1];
+            merged.dz_mm = movePickState.to[2] - movePickState.from[2];
+          }
+          _clearMovePickState();
+          assemblyOverlay.clearMoveGhost();
+        }
         actionPane.lastExecution = { command: cmd, params: { ...merged } };
         const response = await toolbarUI.executeAction(actionPane.activeTool, merged);
         if (['FEATURE_FILLET', 'FEATURE_CHAMFER', 'FEATURE_HOLE', 'FEATURE_SHELL', 'FEATURE_DRAFT', 'FEATURE_RULED_SURFACE'].includes(cmd) || (cmd === 'FEATURE_LOFT' && featurePickState?.mode === 'edge')) {
@@ -1745,6 +1799,7 @@
       return { status: 'error', error: 'No active command was available to commit.' };
     };
     actionPane.onCancel = () => {
+      _clearMovePickState();
       assemblyOverlay.clearMoveGhost();
       if (typeof window.__gp3dClearPocketPreview === 'function') window.__gp3dClearPocketPreview();
       if (featurePickState) {
@@ -1774,6 +1829,37 @@
     const mockCamera = { position: { x: 250, y: 250, z: 250, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }, lookAt: () => {} };
     const inputCtrl = new InputController(canvas, mockCamera, {
       onSelectionChange: (selectedList, hit, statePayload) => {
+        if (movePickState && hit) {
+          const snapPt = (Array.isArray(hit.snapPoint) && hit.snapPoint.length === 3)
+            ? hit.snapPoint
+            : (Array.isArray(hit.point) && hit.point.length === 3 ? hit.point : null);
+          const hint = actionPane.container?.querySelector('#gp3d-move-pick-hint');
+          if (snapPt) {
+            if (movePickState.stage === 'from') {
+              movePickState.from = snapPt.map(Number);
+              movePickState.stage = 'to';
+              if (hint) {
+                hint.style.color = '#7dd3fc';
+                hint.textContent = `Step 2/2: Base (${movePickState.from.map((v) => v.toFixed(2)).join(', ')} mm) locked. Hover & click the CSnap target point.`;
+              }
+              return;
+            }
+            if (movePickState.stage === 'to') {
+              movePickState.to = snapPt.map(Number);
+              movePickState.stage = 'ready';
+              const dx = movePickState.to[0] - movePickState.from[0];
+              const dy = movePickState.to[1] - movePickState.from[1];
+              const dz = movePickState.to[2] - movePickState.from[2];
+              _setMoveDeltaInputs(dx, dy, dz);
+              assemblyOverlay.setMoveGhost({ partId: movePickState.partId, dx, dy, dz });
+              if (hint) {
+                hint.style.color = '#86efac';
+                hint.textContent = `Ready: Δ(${dx.toFixed(2)}, ${dy.toFixed(2)}, ${dz.toFixed(2)}) mm. Click Commit Operation to move.`;
+              }
+              return;
+            }
+          }
+        }
         hasSelection = !!(selectedList && selectedList.length > 0);
         isSelected = !!(hasSelection && selectedList.some((item) => item.type === 'part'));
         if (hasSelection && hit && hit.entityId) {
@@ -1832,6 +1918,18 @@
       onHoverChange: (hit) => {
         hoveredPartId = hit && hit.type === 'part' ? hit.entityId : null;
         isHovered = !!hoveredPartId;
+        if (movePickState && movePickState.stage === 'to' && movePickState.from && hit) {
+          const snapPt = (Array.isArray(hit.snapPoint) && hit.snapPoint.length === 3)
+            ? hit.snapPoint
+            : (Array.isArray(hit.point) && hit.point.length === 3 ? hit.point : null);
+          if (snapPt) {
+            const dx = snapPt[0] - movePickState.from[0];
+            const dy = snapPt[1] - movePickState.from[1];
+            const dz = snapPt[2] - movePickState.from[2];
+            assemblyOverlay.setMoveGhost({ partId: movePickState.partId, dx, dy, dz });
+            _setMoveDeltaInputs(dx, dy, dz);
+          }
+        }
       },
       onViewChange: (ctrl, spherical, target) => {
         updateMatrices(ctrl, spherical, target);
@@ -2000,6 +2098,11 @@
           const commitButton = actionPane.container?.querySelector('.btn-action-commit');
           if (commitButton) { commitButton.disabled = false; commitButton.dataset.committed = '0'; commitButton.textContent = 'Commit Operation'; }
           toolbarUI.clearActiveTool();
+          return;
+        }
+        if (cmd === 'TRANSFORM_MOVE' && data === null) {
+          actionPane.mountToolForm(tool);
+          _mountMovePickUI(tool);
           return;
         }
         if (cmd === 'FEATURE_LOFT' && data === null) {
@@ -4774,33 +4877,7 @@
           gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 32, 24);
         }
 
-        if (part.isWireframeOnly) {
-          gl.useProgram(wireProgram);
-          gl.uniformMatrix4fv(uWireProjLoc, false, projMatrix);
-          gl.uniformMatrix4fv(uWireViewLoc, false, viewMatrix);
-          if (isPartActive && isSelected) {
-            gl.uniform3f(uWireColorLoc, 0.95, 0.55, 0.05);
-          } else if (part.customColor && Array.isArray(part.customColor)) {
-            gl.uniform3f(uWireColorLoc, part.customColor[0], part.customColor[1], part.customColor[2]);
-          } else {
-            gl.uniform3f(uWireColorLoc, 0.10, 0.88, 1.00);
-          }
-          gl.bindBuffer(gl.ARRAY_BUFFER, part.vbo);
-          const wPos = gl.getAttribLocation(wireProgram, 'position');
-          if (wPos >= 0) {
-            gl.enableVertexAttribArray(wPos);
-            gl.vertexAttribPointer(wPos, 3, gl.FLOAT, false, 32, 0);
-          }
-          if (part.wireIndexCount > 0) {
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.wireIbo);
-            gl.drawElements(gl.LINES, part.wireIndexCount, gl.UNSIGNED_INT, 0);
-          } else if (part.indexCount > 0) {
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.ibo);
-            gl.drawElements(gl.LINES, part.indexCount, gl.UNSIGNED_INT, 0);
-          } else {
-            gl.drawArrays(gl.LINES, 0, part.vertexCount);
-          }
-        } else if (currentShadingMode === ShadingMode.WIREFRAME) {
+        if (currentShadingMode === ShadingMode.WIREFRAME) {
           if (part.wireIndexCount > 0) {
             gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.wireIbo);
             gl.drawElements(gl.LINES, part.wireIndexCount, gl.UNSIGNED_INT, 0);
