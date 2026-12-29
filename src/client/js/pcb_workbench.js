@@ -212,3 +212,179 @@ export class PCBWorkbench {
     this._renderParts();
   }
 }
+
+
+
+
+function gp3dExtractEasyEdaPads(detail = {}) {
+  if (Array.isArray(detail.pads) && detail.pads.length) {
+    return detail.pads.map((p, i) => ({
+      number: String(p.number ?? p.pin ?? i + 1),
+      x_mm: Number(p.x_mm ?? p.x ?? 0) || 0,
+      y_mm: Number(p.y_mm ?? p.y ?? 0) || 0,
+      radius_mm: Number(p.radius_mm ?? (Number(p.diameter_mm || 1.2) * 0.5)) || 0.6,
+    }));
+  }
+  const rawShapes = detail.easyeda?.shape || detail.footprint?.shape || [];
+  if (!Array.isArray(rawShapes)) return [];
+  const pads = [];
+  for (const entry of rawShapes) {
+    if (typeof entry !== 'string' || !entry.startsWith('PAD~')) continue;
+    const parts = entry.split('~');
+    const xMil = Number(parts[3]);
+    const yMil = Number(parts[4]);
+    const dMil = Number(parts[5]) || 45;
+    if (Number.isFinite(xMil) && Number.isFinite(yMil)) {
+      pads.push({
+        number: parts[2] || String(pads.length + 1),
+        x_mm: Number((xMil * 0.0254).toFixed(4)),
+        y_mm: Number((yMil * 0.0254).toFixed(4)),
+        radius_mm: Number(((dMil * 0.0254) * 0.5).toFixed(4)),
+      });
+    }
+  }
+  return pads;
+}
+
+
+
+function gp3dApiBasePrefix() {
+  const p = window.location?.pathname || '';
+  if (p === '/cad' || p.startsWith('/cad/')) return '/cad';
+  return '';
+}
+
+function gp3dNextDropGen() {
+  window.__gp3dPcbLabDropGen = (Number(window.__gp3dPcbLabDropGen) || 0) + 1;
+  return window.__gp3dPcbLabDropGen;
+}
+
+function gp3dInvalidatePcbLabDrop() {
+  const nextGen = gp3dNextDropGen();
+  if (window.__gp3dPcbLabAbortController) {
+    try { window.__gp3dPcbLabAbortController.abort(); } catch (_) {}
+    window.__gp3dPcbLabAbortController = null;
+  }
+  return nextGen;
+}
+
+if (typeof window !== 'undefined') {
+  window.__gp3dInvalidatePcbLabDrop = gp3dInvalidatePcbLabDrop;
+}
+
+function gp3dIsCurrentDropGen(gen) {
+  return gen === (Number(window.__gp3dPcbLabDropGen) || 0);
+}
+
+async function gp3dFetchEasyEdaPayload(componentId, timeoutMs = 1500, signal = null) {
+  if (!componentId) return null;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const onAbort = () => controller?.abort();
+  if (signal && controller) {
+    if (signal.aborted) return null;
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const url = `${gp3dApiBasePrefix()}/api/component-library/components/${encodeURIComponent(String(componentId))}/easyeda`;
+  try {
+    const resp = await fetch(url, {
+      signal: controller?.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return data && typeof data === 'object' ? data : null;
+  } catch (_) {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+if (typeof window !== 'undefined' && !window.__gp3dPcbLabBridgeBound) {
+  window.__gp3dPcbLabBridgeBound = true;
+  window.addEventListener('gp3d:send-to-pcb-lab', (event) => {
+    const detail = event?.detail || {};
+    const target = window.gp3dPcbWorkbench || window.pcbWorkbench;
+    const componentId = detail.component_id || detail.id || null;
+    const itemName = detail.name || detail.mpn || componentId || 'PCB Component';
+    let pads = gp3dExtractEasyEdaPads(detail);
+
+    // Supersede any in-flight /easyeda fetch from an earlier PCB Lab click or cancel
+    const dropGen = typeof gp3dInvalidatePcbLabDrop === 'function'
+      ? gp3dInvalidatePcbLabDrop()
+      : gp3dNextDropGen();
+    const fetchController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    window.__gp3dPcbLabAbortController = fetchController;
+
+    const applyToWorkbenchAndGhost = (mergedDetail, resolvedPads) => {
+      if (!gp3dIsCurrentDropGen(dropGen)) return;
+
+      const dims = mergedDetail.dimensions_mm || {
+        shape: 'box',
+        length_mm: resolvedPads.length ? Math.max(12, ...resolvedPads.map((p) => Math.abs(p.x_mm) * 2 + 4)) : 16,
+        width_mm: resolvedPads.length ? Math.max(10, ...resolvedPads.map((p) => Math.abs(p.y_mm) * 2 + 4)) : 12,
+        height_mm: 2.4,
+      };
+
+      if (target && typeof target.importComponent === 'function') {
+        target.importComponent({ ...mergedDetail, pads: resolvedPads });
+      } else if (target && target.state && Array.isArray(target.state.imported)) {
+        target.state.imported.push({
+          name: itemName,
+          layer: 'component_library',
+          primitives: resolvedPads,
+          warnings: [],
+          source: mergedDetail.easyeda_source || 'easyeda',
+        });
+        if (typeof target._save === 'function') target._save();
+        if (typeof target.render === 'function') target.render();
+      }
+
+      if (!gp3dIsCurrentDropGen(dropGen)) return;
+      if (typeof window.__gp3dStartGhostDrop === 'function') {
+        window.__gp3dStartGhostDrop({
+          kind: 'pcb',
+          name: itemName,
+          dimensions_mm: dims,
+          pads: resolvedPads,
+          detail: mergedDetail,
+        });
+      }
+    };
+
+    detail._handled = true;
+    detail.pads = pads;
+    event.preventDefault();
+
+    if (pads.length > 0 || !componentId) {
+      applyToWorkbenchAndGhost(detail, pads);
+      return;
+    }
+
+    // Fetch cached/normalized EasyEDA pads before arming ghost-drop markers
+    void (async () => {
+      const fetched = await gp3dFetchEasyEdaPayload(componentId, 1500, fetchController?.signal);
+      if (!gp3dIsCurrentDropGen(dropGen)) return;
+
+      if (fetched) {
+        const merged = {
+          ...detail,
+          name: fetched.name || detail.name,
+          mpn: fetched.mpn || detail.mpn,
+          model_3d: fetched.model_3d ?? detail.model_3d ?? null,
+          easyeda_format: fetched.format || null,
+          easyeda_source: fetched.source || null,
+          pads: Array.isArray(fetched.pads) ? fetched.pads : [],
+        };
+        pads = gp3dExtractEasyEdaPads(merged);
+        detail.pads = pads;
+        applyToWorkbenchAndGhost(merged, pads);
+      } else {
+        applyToWorkbenchAndGhost(detail, pads);
+      }
+    })();
+  });
+}
+

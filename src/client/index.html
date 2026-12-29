@@ -2029,6 +2029,376 @@
       if (typeof inputCtrl.zoomToFit === 'function') inputCtrl.zoomToFit(importedIds.length === 1 ? importedIds[0] : null);
     });
 
+    function buildProxyGeometry(dims = {}) {
+      const shape = String(dims.shape || 'box').toLowerCase();
+      const verts = [];
+      const indices = [];
+      const wire = [];
+
+      const pushQuad = (p0, p1, p2, p3, n, uMax = 1, vMax = 1) => {
+        const base = verts.length / 8;
+        const corners = [
+          [p0, 0, 0],
+          [p1, uMax, 0],
+          [p2, uMax, vMax],
+          [p3, 0, vMax],
+        ];
+        for (const [p, u, v] of corners) {
+          verts.push(p[0], p[1], p[2], n[0], n[1], n[2], u, v);
+        }
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        wire.push(base, base + 1, base + 1, base + 2, base + 2, base + 3, base + 3, base);
+      };
+
+      if (shape === 'cylinder') {
+        const od = Math.max(Number(dims.outer_diameter_mm ?? dims.od ?? 20), 1.0);
+        const id = Math.max(Number(dims.inner_diameter_mm ?? dims.id ?? 0), 0.0);
+        const len = Math.max(Number(dims.length_mm ?? dims.length ?? 10), 1.0);
+        const rOuter = od * 0.5;
+        const rInner = id > 0 && id < od ? id * 0.5 : 0;
+        const segs = 24;
+        const z0 = 0;
+        const z1 = len;
+
+        for (let i = 0; i < segs; i++) {
+          const a0 = (i / segs) * Math.PI * 2;
+          const a1 = ((i + 1) / segs) * Math.PI * 2;
+          const c0 = Math.cos(a0), s0 = Math.sin(a0);
+          const c1 = Math.cos(a1), s1 = Math.sin(a1);
+
+          // Outer wall
+          pushQuad(
+            [rOuter * c0, rOuter * s0, z0],
+            [rOuter * c1, rOuter * s1, z0],
+            [rOuter * c1, rOuter * s1, z1],
+            [rOuter * c0, rOuter * s0, z1],
+            [Math.cos((a0 + a1) * 0.5), Math.sin((a0 + a1) * 0.5), 0]
+          );
+
+          // Caps / bore
+          if (rInner > 0) {
+            pushQuad(
+              [rInner * c1, rInner * s1, z0],
+              [rInner * c0, rInner * s0, z0],
+              [rInner * c0, rInner * s0, z1],
+              [rInner * c1, rInner * s1, z1],
+              [-Math.cos((a0 + a1) * 0.5), -Math.sin((a0 + a1) * 0.5), 0]
+            );
+            pushQuad(
+              [rOuter * c0, rOuter * s0, z1],
+              [rOuter * c1, rOuter * s1, z1],
+              [rInner * c1, rInner * s1, z1],
+              [rInner * c0, rInner * s0, z1],
+              [0, 0, 1]
+            );
+            pushQuad(
+              [rInner * c0, rInner * s0, z0],
+              [rInner * c1, rInner * s1, z0],
+              [rOuter * c1, rOuter * s1, z0],
+              [rOuter * c0, rOuter * s0, z0],
+              [0, 0, -1]
+            );
+          } else {
+            pushQuad(
+              [0, 0, z1],
+              [rOuter * c0, rOuter * s0, z1],
+              [rOuter * c1, rOuter * s1, z1],
+              [0, 0, z1],
+              [0, 0, 1]
+            );
+            pushQuad(
+              [0, 0, z0],
+              [rOuter * c1, rOuter * s1, z0],
+              [rOuter * c0, rOuter * s0, z0],
+              [0, 0, z0],
+              [0, 0, -1]
+            );
+          }
+        }
+      } else {
+        const lx = Math.max(Number(dims.length_mm ?? dims.length ?? 20), 1.0) * 0.5;
+        const ly = Math.max(Number(dims.width_mm ?? dims.width ?? 20), 1.0) * 0.5;
+        const hz = Math.max(Number(dims.height_mm ?? dims.height ?? 10), 1.0);
+        const p = [
+          [-lx, -ly, 0], [lx, -ly, 0], [lx, ly, 0], [-lx, ly, 0],
+          [-lx, -ly, hz], [lx, -ly, hz], [lx, ly, hz], [-lx, ly, hz],
+        ];
+        pushQuad(p[4], p[5], p[6], p[7], [0, 0, 1]);
+        pushQuad(p[3], p[2], p[1], p[0], [0, 0, -1]);
+        pushQuad(p[0], p[1], p[5], p[4], [0, -1, 0]);
+        pushQuad(p[2], p[3], p[7], p[6], [0, 1, 0]);
+        pushQuad(p[3], p[0], p[4], p[7], [-1, 0, 0]);
+        pushQuad(p[1], p[2], p[6], p[5], [1, 0, 0]);
+      }
+
+      return {
+        vertices: new Float32Array(verts),
+        indices: new Uint32Array(indices),
+        wireframe_indices: new Uint32Array(wire),
+      };
+    }
+
+    function handleCatalogPlacement(event, isProxy) {
+      const detail = event?.detail || {};
+      const item = detail.item || detail;
+      const dims = detail.dimensions_mm || detail.dimensions || item?.dimensions_mm || item?.dimensions || {};
+      const baseName = item?.name || item?.mpn || item?.component_id || 'Proxy Part';
+      const partId = `proxy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      if (!currentDocument || typeof currentDocument !== 'object') {
+        currentDocument = { parts: {} };
+      }
+      if (!currentDocument.parts || typeof currentDocument.parts !== 'object') {
+        currentDocument.parts = {};
+      }
+
+      const offsetIndex = Object.keys(currentDocument.parts).length;
+      currentDocument.parts[partId] = {
+        id: partId,
+        name: isProxy ? `${baseName} (Proxy)` : baseName,
+        visible: true,
+        ghost: Boolean(isProxy),
+        mesh_type: isProxy ? 'proxy' : 'catalog_cad',
+        params: {
+          proxy_approximate: Boolean(isProxy),
+          component_id: item?.component_id || item?.id || null,
+          placement_offset: [offsetIndex * 35, 0, 0],
+        },
+      };
+
+      const geom = buildProxyGeometry(dims);
+      if (offsetIndex > 0) {
+        const dx = offsetIndex * 35;
+        for (let i = 0; i < geom.vertices.length; i += 8) {
+          geom.vertices[i] += dx;
+        }
+      }
+
+      syncRenderRegistryFromDoc(currentDocument, { [partId]: geom });
+      activePartId = partId;
+      selectedPartIds.clear();
+      selectedPartIds.add(partId);
+      propertiesUI.setPart(currentDocument.parts[partId]);
+      updateHUDMetrology(currentDocument.parts[partId]);
+
+      detail._handled = true;
+      detail.part_id = partId;
+      event.preventDefault();
+    }
+
+    window.addEventListener('gp3d:place-component-proxy', (event) => handleCatalogPlacement(event, true));
+    window.addEventListener('gp3d:insert-component-cad', (event) => handleCatalogPlacement(event, false));
+
+    let activeGhostDrop = null;
+
+    function invertMat4(m) {
+      const inv = new Float32Array(16);
+      const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+      const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+      const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+      const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+
+      const b00 = a00 * a11 - a01 * a10;
+      const b01 = a00 * a12 - a02 * a10;
+      const b02 = a00 * a13 - a03 * a10;
+      const b03 = a01 * a12 - a02 * a11;
+      const b04 = a01 * a13 - a03 * a11;
+      const b05 = a02 * a13 - a03 * a12;
+      const b06 = a20 * a31 - a21 * a30;
+      const b07 = a20 * a32 - a22 * a30;
+      const b08 = a20 * a33 - a23 * a30;
+      const b09 = a21 * a32 - a22 * a31;
+      const b10 = a21 * a33 - a23 * a31;
+      const b11 = a22 * a33 - a23 * a32;
+
+      let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+      if (!det) return null;
+      det = 1.0 / det;
+
+      inv[0]  = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+      inv[1]  = (-a01 * b11 + a02 * b10 - a03 * b09) * det;
+      inv[2]  = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+      inv[3]  = (-a21 * b05 + a22 * b04 - a23 * b03) * det;
+      inv[4]  = (-a10 * b11 + a12 * b08 - a13 * b07) * det;
+      inv[5]  = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+      inv[6]  = (-a30 * b05 + a32 * b02 - a33 * b01) * det;
+      inv[7]  = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+      inv[8]  = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+      inv[9]  = (-a00 * b10 + a01 * b08 - a03 * b06) * det;
+      inv[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+      inv[11] = (-a20 * b04 + a21 * b02 - a23 * b00) * det;
+      inv[12] = (-a10 * b09 + a11 * b07 - a12 * b06) * det;
+      inv[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+      inv[14] = (-a30 * b03 + a31 * b01 - a32 * b00) * det;
+      inv[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+      return inv;
+    }
+
+    function transformVec4(m, x, y, z, w) {
+      return [
+        m[0] * x + m[4] * y + m[8] * z + m[12] * w,
+        m[1] * x + m[5] * y + m[9] * z + m[13] * w,
+        m[2] * x + m[6] * y + m[10] * z + m[14] * w,
+        m[3] * x + m[7] * y + m[11] * z + m[15] * w,
+      ];
+    }
+
+    function raycastBoardPlane(clientX, clientY, planeZ = 0) {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return [0, 0, planeZ];
+      const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = -(((clientY - rect.top) / rect.height) * 2 - 1);
+
+      const vp = new Float32Array(16);
+      for (let col = 0; col < 4; col++) {
+        for (let row = 0; row < 4; row++) {
+          vp[col * 4 + row] =
+            projMatrix[0 * 4 + row] * viewMatrix[col * 4 + 0] +
+            projMatrix[1 * 4 + row] * viewMatrix[col * 4 + 1] +
+            projMatrix[2 * 4 + row] * viewMatrix[col * 4 + 2] +
+            projMatrix[3 * 4 + row] * viewMatrix[col * 4 + 3];
+        }
+      }
+      const invVp = invertMat4(vp);
+      if (!invVp) return [ndcX * 40, ndcY * 40, planeZ];
+
+      const nearH = transformVec4(invVp, ndcX, ndcY, -1, 1);
+      const farH  = transformVec4(invVp, ndcX, ndcY,  1, 1);
+      const nw = nearH[3] || 1, fw = farH[3] || 1;
+      const ox = nearH[0] / nw, oy = nearH[1] / nw, oz = nearH[2] / nw;
+      const fx = farH[0] / fw,  fy = farH[1] / fw,  fz = farH[2] / fw;
+      const dx = fx - ox, dy = fy - oy, dz = fz - oz;
+      if (Math.abs(dz) < 1e-5) return [ox, oy, planeZ];
+      const t = Math.max(0, Math.min(200, (planeZ - oz) / dz));
+      return [ox + dx * t, oy + dy * t, planeZ];
+    }
+
+    function buildFootprintWithPadsGeom(dims = {}, pads = []) {
+      const base = buildProxyGeometry(dims);
+      if (!Array.isArray(pads) || !pads.length) return base;
+
+      const verts = Array.from(base.vertices);
+      const indices = Array.from(base.indices);
+      const wire = Array.from(base.wireframe_indices);
+      const topZ = Math.max(Number(dims.height_mm ?? dims.height ?? 2.4), 1.0) + 0.35;
+
+      for (const pad of pads) {
+        const px = Number(pad.x_mm ?? pad.x ?? 0) || 0;
+        const py = Number(pad.y_mm ?? pad.y ?? 0) || 0;
+        const r = Math.max(Number(pad.radius_mm ?? 0.6), 0.35);
+        const h = 1.2;
+        const segs = 12;
+        const vBase = verts.length / 8;
+        for (let i = 0; i <= segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          const cx = px + Math.cos(a) * r;
+          const cy = py + Math.sin(a) * r;
+          verts.push(cx, cy, topZ, 0, 0, 1, 0, 0);
+          verts.push(cx, cy, topZ + h, 0, 0, 1, 1, 1);
+        }
+        for (let i = 0; i < segs; i++) {
+          const a = vBase + i * 2;
+          const b = a + 1;
+          const c = a + 2;
+          const d = a + 3;
+          indices.push(a, c, d, a, d, b);
+          wire.push(a, c, b, d);
+        }
+      }
+
+      return {
+        vertices: new Float32Array(verts),
+        indices: new Uint32Array(indices),
+        wireframe_indices: new Uint32Array(wire),
+      };
+    }
+
+    function updateGhostMesh(pos) {
+      if (!activeGhostDrop) return;
+      const [gx, gy] = pos;
+      const hoverLift = 2.0;
+      const geom = buildFootprintWithPadsGeom(activeGhostDrop.dims, activeGhostDrop.pads);
+      for (let i = 0; i < geom.vertices.length; i += 8) {
+        geom.vertices[i] += gx;
+        geom.vertices[i + 1] += gy;
+        geom.vertices[i + 2] += hoverLift;
+      }
+      activeGhostDrop.position = [gx, gy, hoverLift];
+      syncRenderRegistryFromDoc(currentDocument, { [activeGhostDrop.partId]: geom });
+    }
+
+    window.__gp3dStartGhostDrop = function(spec = {}) {
+      const name = spec.name || 'Ghost Component';
+      const dims = spec.dimensions_mm || { shape: 'box', length_mm: 16, width_mm: 12, height_mm: 2.4 };
+      const pads = Array.isArray(spec.pads) ? spec.pads : [];
+      const partId = `ghost_${Date.now()}`;
+
+      if (!currentDocument || typeof currentDocument !== 'object') currentDocument = { parts: {} };
+      if (!currentDocument.parts || typeof currentDocument.parts !== 'object') currentDocument.parts = {};
+
+      currentDocument.parts[partId] = {
+        id: partId,
+        name: `${name} (Ghost Drop · Click to Place)`,
+        visible: true,
+        ghost: true,
+        mesh_type: 'ghost_drop',
+        params: { proxy_approximate: true, pads_count: pads.length },
+      };
+
+      activeGhostDrop = { partId, name, dims, pads, position: [0, 0, 2.0] };
+      updateGhostMesh([0, 0, 0]);
+    };
+
+    window.__gp3dCommitGhostDrop = function() {
+      if (!activeGhostDrop) return;
+      const g = activeGhostDrop;
+      activeGhostDrop = null;
+      if (currentDocument?.parts?.[g.partId]) {
+        currentDocument.parts[g.partId].ghost = false;
+        currentDocument.parts[g.partId].name = `${g.name} (${g.pads.length} pads)`;
+        currentDocument.parts[g.partId].mesh_type = g.pads.length ? 'pcb_footprint' : 'proxy';
+        activePartId = g.partId;
+        selectedPartIds.clear();
+        selectedPartIds.add(g.partId);
+        propertiesUI.setPart(currentDocument.parts[g.partId]);
+        updateHUDMetrology(currentDocument.parts[g.partId]);
+      }
+    };
+
+    window.__gp3dCancelGhostDrop = function() {
+      if (typeof window.__gp3dInvalidatePcbLabDrop === 'function') {
+        window.__gp3dInvalidatePcbLabDrop();
+      }
+      if (!activeGhostDrop) return;
+      const pid = activeGhostDrop.partId;
+      activeGhostDrop = null;
+      if (currentDocument?.parts?.[pid]) {
+        delete currentDocument.parts[pid];
+        syncRenderRegistryFromDoc(currentDocument, {});
+      }
+    };
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!activeGhostDrop) return;
+      updateGhostMesh(raycastBoardPlane(e.clientX, e.clientY, 0));
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!activeGhostDrop) return;
+      if (e.button === 0) {
+        updateGhostMesh(raycastBoardPlane(e.clientX, e.clientY, 0));
+        window.__gp3dCommitGhostDrop();
+      } else if (e.button === 2) {
+        window.__gp3dCancelGhostDrop();
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && activeGhostDrop) {
+        window.__gp3dCancelGhostDrop();
+      }
+    });
+
     // Initialize Viridian Spherical Arcball Gizmo Widget
     const trackballCanvas = document.getElementById('trackball-canvas');
     const trackballGizmo = new TrackballGizmo(trackballCanvas, (pole) => {

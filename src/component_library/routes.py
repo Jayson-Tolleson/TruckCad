@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+from .proxy_step_generator import generate_proxy_step
 from quart import Blueprint, jsonify, request
 from .digikey_adapter import get_digikey_adapter_status, search_digikey
 from .grainger_adapter import get_grainger_adapter_status, search_grainger
@@ -108,3 +110,91 @@ async def add_asset(component_id):
 
 def register_component_library_routes(app):
     app.register_blueprint(bp)
+
+
+
+@bp.get("/components/<component_id>/easyeda")
+async def api_component_library_easyeda(component_id: str):
+    from pathlib import Path
+    from src.component_library.easyeda_route import load_easyeda_payload
+
+    repo = get_repository()
+    from urllib.parse import unquote
+
+    lookup = getattr(repo, "get_component", None) or getattr(repo, "get", None)
+    candidates = [component_id, unquote(component_id)]
+    if ":" in component_id:
+        prefix, rest = component_id.split(":", 1)
+        candidates.extend([rest, f"{prefix.lower()}:{rest}", f"{prefix.upper()}:{rest}"])
+
+    item = None
+    if callable(lookup):
+        for cand in candidates:
+            item = lookup(cand)
+            if item:
+                break
+
+    if not item and hasattr(repo, "search"):
+        want = {c.lower() for c in candidates}
+        queries = [component_id] + ([component_id.split(":", 1)[1]] if ":" in component_id else [])
+        for q in queries:
+            try:
+                res = repo.search(q=q, limit=25)
+                rows = res.get("results") if isinstance(res, dict) else (res or [])
+                for row in rows or []:
+                    rd = row.to_dict() if hasattr(row, "to_dict") else (row if isinstance(row, dict) else {})
+                    keys = {
+                        str(rd.get(k) or "").lower()
+                        for k in ("id", "component_id", "digikey_part_number", "mouser_part_number", "manufacturer_part_number", "name")
+                    }
+                    if keys & want:
+                        item = row
+                        break
+                if item:
+                    break
+            except Exception:
+                pass
+
+    if not item:
+        raw_root = (
+            getattr(repo, "storage_root", None)
+            or getattr(repo, "root_dir", None)
+            or Path(getattr(repo, "db_path", "/home/jayson_tolleson/instance/component_library/components.sqlite3")).parent
+        )
+        storage_root = Path(raw_root)
+        fallback_item = {
+            "id": component_id,
+            "name": component_id.split(":", 1)[-1],
+            "manufacturer_part_number": component_id.split(":", 1)[-1],
+            "source": "search_fallback",
+        }
+        payload = load_easyeda_payload(component_id, fallback_item, storage_root)
+        if not str(payload.get("source", "")).startswith("cache:"):
+            payload["source"] = "search_fallback"
+        return jsonify(payload)
+
+    item_dict = item.to_dict() if hasattr(item, "to_dict") else (dict(item) if isinstance(item, dict) else {})
+    storage_root = Path(
+        getattr(repo, "storage_root", None)
+        or getattr(repo, "root_dir", None)
+        or Path("/home/jayson_tolleson/GeoParametric3D/data/component_library")
+    )
+    payload = load_easyeda_payload(component_id, item_dict, storage_root)
+    return jsonify(payload)
+
+
+@bp.post("/components/<component_id>/proxy-step")
+async def generate_component_proxy_step(component_id: str):
+    body = await request.get_json(silent=True) or {}
+    item = repo.get_component(component_id)
+    if not item:
+        return jsonify({"error": "Component not found"}), 404
+
+    asset_meta = generate_proxy_step(
+        component_id=component_id,
+        item=item,
+        storage_root=getattr(repo, "storage_root", Path("/var/lib/geoparametric3d/component_library")),
+        dims_override=body.get("dimensions"),
+    )
+    saved = repo.add_asset(component_id, asset_meta)
+    return jsonify({"component_id": component_id, "asset": saved}), 201
