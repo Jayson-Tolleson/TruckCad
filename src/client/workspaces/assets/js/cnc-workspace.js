@@ -132,6 +132,10 @@ function updatePartPanel(selection) {
 }
 function analyseProgram(source, { load = true } = {}) {
   const result = enrichProgramEvents(source, parseGCode(source, { limits: machineLimits() }));
+  const usesRotary = result.segments.some(segment => Math.abs(segment.to.a - segment.from.a) > 1e-8);
+  if (usesRotary && !$('fourth-axis')?.checked) {
+    result.errors.push('A-axis motion is present, but the fourth-axis attachment is disabled in machine setup.');
+  }
   parsedProgram = result;
   operatorEvents = listOperatorEvents(result.events);
   eventCursor = 0;
