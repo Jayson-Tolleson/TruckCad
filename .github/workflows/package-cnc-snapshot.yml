@@ -1,0 +1,36 @@
+name: Package complete CNC engineering snapshot
+
+on:
+  push:
+    branches:
+      - feat/cnc-program-events-webserial-hobbing
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out exact branch head
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build root-relative ZIP
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p dist
+          git archive --format=zip --output=dist/GeoParametric3D_TruckCAD_CNC_Intel.zip HEAD
+          unzip -t dist/GeoParametric3D_TruckCAD_CNC_Intel.zip
+          sha256sum dist/GeoParametric3D_TruckCAD_CNC_Intel.zip | tee dist/SHA256SUMS.txt
+          unzip -Z1 dist/GeoParametric3D_TruckCAD_CNC_Intel.zip | head -40
+
+      - name: Upload snapshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeoParametric3D-TruckCAD-CNC-Intel
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
