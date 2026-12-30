@@ -1,0 +1,1348 @@
+{
+  "version": "1.14",
+  "total": 100,
+  "by_behavior": {
+    "instant": 17,
+    "modal": 7,
+    "action_pane": 55,
+    "toggle": 16,
+    "playback": 5
+  },
+  "status_counts": {
+    "PASS (Server)": 59,
+    "PASS (Client)": 41
+  },
+  "tools": [
+    {
+      "id": "btn-new",
+      "label": "New",
+      "category": "Session",
+      "command": "FILE_NEW",
+      "row": 1,
+      "behavior": "instant",
+      "hotkey": "Ctrl+N",
+      "schema_fields": [
+        "doc_title",
+        "unit"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-open",
+      "label": "Open",
+      "category": "Session",
+      "command": "FILE_OPEN",
+      "row": 1,
+      "behavior": "modal",
+      "hotkey": "Ctrl+O",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-save",
+      "label": "Save",
+      "category": "Session",
+      "command": "FILE_SAVE",
+      "row": 1,
+      "behavior": "modal",
+      "hotkey": "Ctrl+S",
+      "schema_fields": [
+        "filename",
+        "embed_history"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-import",
+      "label": "Import",
+      "category": "Session",
+      "command": "FILE_IMPORT",
+      "row": 1,
+      "behavior": "modal",
+      "hotkey": "Ctrl+I",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-session-export",
+      "label": "Export",
+      "category": "Session",
+      "command": "FILE_EXPORT",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": "Ctrl+Shift+S",
+      "schema_fields": [
+        "filename",
+        "format",
+        "scope"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-undo",
+      "label": "Undo",
+      "category": "Session",
+      "command": "EDIT_UNDO",
+      "row": 1,
+      "behavior": "instant",
+      "hotkey": "Ctrl+Z",
+      "schema_fields": [],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-redo",
+      "label": "Redo",
+      "category": "Session",
+      "command": "EDIT_REDO",
+      "row": 1,
+      "behavior": "instant",
+      "hotkey": "Ctrl+Y",
+      "schema_fields": [],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-session-prefs",
+      "label": "Preferences",
+      "category": "Session",
+      "command": "SYSTEM_PREFERENCES",
+      "row": 1,
+      "behavior": "modal",
+      "hotkey": null,
+      "schema_fields": [
+        "theme",
+        "grid_snap_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-share",
+      "label": "Share",
+      "category": "Session",
+      "command": "COLLAB_SHARE",
+      "row": 1,
+      "behavior": "modal",
+      "hotkey": null,
+      "schema_fields": [
+        "access_level"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-help",
+      "label": "Help",
+      "category": "Session",
+      "command": "SYSTEM_HELP",
+      "row": 1,
+      "behavior": "modal",
+      "hotkey": "F1",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-solid-box",
+      "label": "Box",
+      "category": "Primitives",
+      "command": "PRIMITIVE_BOX",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "width_mm",
+        "height_mm",
+        "depth_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-solid-cylinder",
+      "label": "Cylinder",
+      "category": "Primitives",
+      "command": "PRIMITIVE_CYLINDER",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "radius_mm",
+        "height_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-solid-sphere",
+      "label": "Sphere",
+      "category": "Primitives",
+      "command": "PRIMITIVE_SPHERE",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "radius_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-solid-cone",
+      "label": "Cone",
+      "category": "Primitives",
+      "command": "PRIMITIVE_CONE",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "bottom_radius_mm",
+        "top_radius_mm",
+        "height_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-solid-torus",
+      "label": "Torus",
+      "category": "Primitives",
+      "command": "PRIMITIVE_TORUS",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "major_radius_mm",
+        "minor_radius_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-prim-prism",
+      "label": "Prism",
+      "category": "Primitives",
+      "command": "PRIMITIVE_PRISM",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "sides",
+        "radius_mm",
+        "height_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-sketch-poly",
+      "label": "Polygon",
+      "category": "Primitives",
+      "command": "SKETCH_POLYGON",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "sides",
+        "radius_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-prim-ellipse",
+      "label": "Ellipse",
+      "category": "Primitives",
+      "command": "PRIMITIVE_ELLIPSE",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "semi_major_mm",
+        "semi_minor_mm",
+        "height_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-solid-wedge",
+      "label": "Wedge",
+      "category": "Primitives",
+      "command": "PRIMITIVE_WEDGE",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "dx_mm",
+        "dy_mm",
+        "dz_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-prim-pyramid",
+      "label": "Pyramid",
+      "category": "Primitives",
+      "command": "PRIMITIVE_PYRAMID",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "base_size_mm",
+        "height_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-prim-ellipsoid",
+      "label": "Ellipsoid",
+      "category": "Primitives",
+      "command": "PRIMITIVE_ELLIPSOID",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "rx_mm",
+        "ry_mm",
+        "rz_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-prim-tube",
+      "label": "Tube",
+      "category": "Primitives",
+      "command": "PRIMITIVE_TUBE",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "outer_radius_mm",
+        "wall_thickness_mm",
+        "length_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-prim-plane",
+      "label": "Plane",
+      "category": "Primitives",
+      "command": "DATUM_PLANE",
+      "row": 1,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "offset_mm",
+        "orientation"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-view-fit",
+      "label": "Zoom Fit",
+      "category": "View",
+      "command": "VIEW_FIT",
+      "row": 2,
+      "behavior": "instant",
+      "hotkey": "F",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-view-zoomin",
+      "label": "Zoom In",
+      "category": "View",
+      "command": "VIEW_ZOOM_IN",
+      "row": 2,
+      "behavior": "instant",
+      "hotkey": "+",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-view-zoomout",
+      "label": "Zoom Out",
+      "category": "View",
+      "command": "VIEW_ZOOM_OUT",
+      "row": 2,
+      "behavior": "instant",
+      "hotkey": "-",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-view-flatlines",
+      "label": "Flat Lines",
+      "category": "View",
+      "command": "SHADING_FLAT_LINES",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": "Alt+1",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-view-shaded",
+      "label": "Shaded",
+      "category": "View",
+      "command": "SHADING_SMOOTH",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": "Alt+2",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-view-wireframe",
+      "label": "Wireframe",
+      "category": "View",
+      "command": "SHADING_WIREFRAME",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": "Alt+3",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-view-iso",
+      "label": "Isometric",
+      "category": "View",
+      "command": "VIEW_ISOMETRIC",
+      "row": 2,
+      "behavior": "instant",
+      "hotkey": "R",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-view-top",
+      "label": "Top View",
+      "category": "View",
+      "command": "VIEW_TOP",
+      "row": 2,
+      "behavior": "instant",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-view-front",
+      "label": "Front View",
+      "category": "View",
+      "command": "VIEW_FRONT",
+      "row": 2,
+      "behavior": "instant",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-view-right",
+      "label": "Right View",
+      "category": "View",
+      "command": "VIEW_RIGHT",
+      "row": 2,
+      "behavior": "instant",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sel-part",
+      "label": "Part Pick",
+      "category": "Selection",
+      "command": "SELECTION_FILTER_PART",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": "1",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sel-face",
+      "label": "Face Pick",
+      "category": "Selection",
+      "command": "SELECTION_FILTER_FACE",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": "2",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sel-edge",
+      "label": "Edge Pick",
+      "category": "Selection",
+      "command": "SELECTION_FILTER_EDGE",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": "3",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sel-vertex",
+      "label": "Vertex Pick",
+      "category": "Selection",
+      "command": "SELECTION_FILTER_VERTEX",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": "4",
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-snap-toggle",
+      "label": "CSnap",
+      "category": "Selection",
+      "command": "SNAP_TOGGLE",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": null,
+      "schema_fields": [
+        "snap_grid",
+        "snap_vertex",
+        "snap_edge_midpoint",
+        "snap_face_center"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-sketch-new",
+      "label": "New Sketch",
+      "category": "Draft Tools",
+      "command": "SKETCH_NEW",
+      "row": 2,
+      "behavior": "instant",
+      "hotkey": "S",
+      "schema_fields": [
+        "sketch_plane"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sketch-line",
+      "label": "Line",
+      "category": "Draft Tools",
+      "command": "SKETCH_LINE",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": null,
+      "schema_fields": [
+        "length_mm",
+        "angle_deg"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sketch-rect",
+      "label": "Rectangle",
+      "category": "Draft Tools",
+      "command": "SKETCH_RECTANGLE",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": null,
+      "schema_fields": [
+        "width_mm",
+        "height_mm"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sketch-circle",
+      "label": "Circle",
+      "category": "Draft Tools",
+      "command": "SKETCH_CIRCLE",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": null,
+      "schema_fields": [
+        "radius_mm"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sketch-arc",
+      "label": "Arc",
+      "category": "Draft Tools",
+      "command": "SKETCH_ARC",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": null,
+      "schema_fields": [
+        "radius_mm",
+        "sweep_angle_deg"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-draft-pline",
+      "label": "P-Line",
+      "category": "Draft Tools",
+      "command": "SKETCH_POLYLINE",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": null,
+      "schema_fields": [
+        "close_loop"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-draft-polydraft",
+      "label": "PolyDraft",
+      "category": "Draft Tools",
+      "command": "SKETCH_POLYGON_DRAFT",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": null,
+      "schema_fields": [
+        "sides",
+        "radius_mm"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-draft-ellipsedraft",
+      "label": "EllipseDraft",
+      "category": "Draft Tools",
+      "command": "SKETCH_ELLIPSE",
+      "row": 2,
+      "behavior": "toggle",
+      "hotkey": null,
+      "schema_fields": [
+        "major_r_mm",
+        "minor_r_mm"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sketch-trim",
+      "label": "Trim",
+      "category": "Draft Tools",
+      "command": "SKETCH_TRIM",
+      "row": 2,
+      "behavior": "instant",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-sketch-offset",
+      "label": "Offset",
+      "category": "Draft Tools",
+      "command": "SKETCH_OFFSET",
+      "row": 2,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "distance_mm",
+        "both_sides"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-trans-move",
+      "label": "Translate",
+      "category": "Transform",
+      "command": "TRANSFORM_MOVE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": "M",
+      "schema_fields": [
+        "dx_mm",
+        "dy_mm",
+        "dz_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-trans-rotate",
+      "label": "Rotate",
+      "category": "Transform",
+      "command": "TRANSFORM_ROTATE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": "R",
+      "schema_fields": [
+        "rot_x",
+        "rot_y",
+        "rot_z"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-trans-scale",
+      "label": "Scale",
+      "category": "Transform",
+      "command": "TRANSFORM_SCALE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "factor",
+        "uniform"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-duplicate",
+      "label": "Duplicate",
+      "category": "Transform",
+      "command": "EDIT_DUPLICATE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": "Ctrl+D",
+      "schema_fields": [
+        "offset_x_mm",
+        "instances"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-trans-align",
+      "label": "Align",
+      "category": "Transform",
+      "command": "TRANSFORM_ALIGN",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "alignment_type"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-trans-mirror",
+      "label": "Mirror",
+      "category": "Transform",
+      "command": "TRANSFORM_MIRROR",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "plane",
+        "keep_original"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-trans-pattern-linear",
+      "label": "Linear Array",
+      "category": "Transform",
+      "command": "TRANSFORM_PATTERN_LINEAR",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "count_x",
+        "spacing_x_mm",
+        "count_y"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-trans-pattern-polar",
+      "label": "Polar Array",
+      "category": "Transform",
+      "command": "TRANSFORM_PATTERN_CIRCULAR",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "count",
+        "total_angle_deg"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-extrude",
+      "label": "Extrude",
+      "category": "Features",
+      "command": "FEATURE_EXTRUDE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": "E",
+      "schema_fields": [
+        "distance_mm",
+        "draft_angle_deg",
+        "symmetric"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-revolve",
+      "label": "Revolve",
+      "category": "Features",
+      "command": "FEATURE_REVOLVE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "angle_deg",
+        "axis"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-loft",
+      "label": "Loft",
+      "category": "Features",
+      "command": "FEATURE_LOFT",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "solid",
+        "ruled_surface"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-sweep",
+      "label": "Sweep",
+      "category": "Features",
+      "command": "FEATURE_SWEEP",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "twist_angle_deg"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-fillet",
+      "label": "Fillet 3D",
+      "category": "Features",
+      "command": "FEATURE_FILLET",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "radius_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-chamfer",
+      "label": "Chamfer 3D",
+      "category": "Features",
+      "command": "FEATURE_CHAMFER",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "distance_mm",
+        "angle_deg"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-shell",
+      "label": "Shell",
+      "category": "Features",
+      "command": "FEATURE_SHELL",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "thickness_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-draft",
+      "label": "Draft Angle",
+      "category": "Features",
+      "command": "FEATURE_DRAFT",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "draft_angle_deg",
+        "pull_direction"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-hole",
+      "label": "Hole Wizard",
+      "category": "Features",
+      "command": "FEATURE_HOLE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "diameter_mm",
+        "depth_mm",
+        "hole_type"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-feat-xsection",
+      "label": "Cross Section",
+      "category": "Features",
+      "command": "FEAT_XSECTION",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "plane_axis",
+        "clip_offset_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-bool-union",
+      "label": "Union",
+      "category": "Booleans",
+      "command": "BOOLEAN_UNION",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "keep_tools"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-bool-diff",
+      "label": "Subtract",
+      "category": "Booleans",
+      "command": "BOOLEAN_SUBTRACT",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "keep_tools"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-bool-intersect",
+      "label": "Intersect",
+      "category": "Booleans",
+      "command": "BOOLEAN_INTERSECT",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "keep_tools"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-bool-xor",
+      "label": "XOR",
+      "category": "Booleans",
+      "command": "BOOLEAN_XOR",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "keep_tools"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-insp-measure",
+      "label": "Measure",
+      "category": "Metrology & CNC",
+      "command": "INSPECT_MEASURE",
+      "row": 3,
+      "behavior": "instant",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-insp-angle",
+      "label": "Angle",
+      "category": "Metrology & CNC",
+      "command": "INSPECT_ANGLE",
+      "row": 3,
+      "behavior": "instant",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-insp-mass",
+      "label": "Mass",
+      "category": "Metrology & CNC",
+      "command": "INSPECT_MASS",
+      "row": 3,
+      "behavior": "instant",
+      "hotkey": null,
+      "schema_fields": [
+        "material_density_g_cm3"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-insp-volume",
+      "label": "Volume",
+      "category": "Metrology & CNC",
+      "command": "INSPECT_VOLUME",
+      "row": 3,
+      "behavior": "instant",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-insp-facearea",
+      "label": "Face Area",
+      "category": "Metrology & CNC",
+      "command": "INSPECT_FACE_AREA",
+      "row": 3,
+      "behavior": "instant",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-insp-interference",
+      "label": "Interference",
+      "category": "Metrology & CNC",
+      "command": "INSPECT_INTERFERENCE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "clearance_tolerance_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-cnc-linuxcnc",
+      "label": "LinuxCNC",
+      "category": "Metrology & CNC",
+      "command": "CNC_LINUXCNC",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "spindle_rpm",
+        "feedrate_mm_min",
+        "tool_diameter_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-cnc-gcode",
+      "label": "GCode Export",
+      "category": "Metrology & CNC",
+      "command": "CNC_GCODE_EXPORT",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "safe_z_mm"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-cnc-post",
+      "label": "PostProcessor",
+      "category": "Metrology & CNC",
+      "command": "CNC_POSTPROCESSOR",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "controller"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-script-run",
+      "label": "Script Runner",
+      "category": "Metrology & CNC",
+      "command": "SCRIPT_RUNNER",
+      "row": 3,
+      "behavior": "modal",
+      "hotkey": null,
+      "schema_fields": [
+        "script_name"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-mesh-split",
+      "label": "Split Mesh",
+      "category": "Metrology & CNC",
+      "command": "MESH_SPLIT",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "min_faces",
+        "hide_original"
+      ],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-mesh-optimize",
+      "label": "Mesh Optimize",
+      "category": "Metrology & CNC",
+      "command": "MESH_OPTIMIZE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "target_reduction_pct"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-mesh-tessellate",
+      "label": "Tessellate",
+      "category": "Metrology & CNC",
+      "command": "MESH_TESSELLATE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "linear_deflection_mm",
+        "angular_deflection_rad"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-brep-repair",
+      "label": "BRep Repair",
+      "category": "Metrology & CNC",
+      "command": "BREP_REPAIR",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "tolerance_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-case-harden",
+      "label": "Case Harden",
+      "category": "Metrology & CNC",
+      "command": "METALLURGY_CASE_HARDEN",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "process",
+        "case_depth_mm",
+        "target_hrc"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-gear-create",
+      "label": "Gear",
+      "category": "Gears",
+      "command": "GEAR_CREATE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "gear_type",
+        "module_mm",
+        "teeth",
+        "face_width_mm",
+        "bore_dia_mm",
+        "helix_angle_deg"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-mat-assign",
+      "label": "Material",
+      "category": "Appearance",
+      "command": "MATERIAL_ASSIGN",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "material_name"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-view-appearance",
+      "label": "Appearance",
+      "category": "Appearance",
+      "command": "VIEW_APPEARANCE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "shading_mode",
+        "opacity",
+        "color_hex",
+        "metallic",
+        "roughness"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-assy-mode",
+      "label": "Assembly Mode",
+      "category": "Assembly",
+      "command": "ASSEMBLY_OVERLAY_TOGGLE",
+      "row": 3,
+      "behavior": "toggle",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-anim-play",
+      "label": "Play",
+      "category": "Animation",
+      "command": "ANIMATION_PLAY",
+      "row": 3,
+      "behavior": "playback",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-anim-pause",
+      "label": "Pause",
+      "category": "Animation",
+      "command": "ANIMATION_PAUSE",
+      "row": 3,
+      "behavior": "playback",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-anim-stop",
+      "label": "Stop",
+      "category": "Animation",
+      "command": "ANIMATION_STOP",
+      "row": 3,
+      "behavior": "playback",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-anim-rewind",
+      "label": "Rewind",
+      "category": "Animation",
+      "command": "ANIMATION_REWIND",
+      "row": 3,
+      "behavior": "playback",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-anim-export-mp4",
+      "label": "Export Video",
+      "category": "Animation",
+      "command": "ANIMATION_EXPORT_VIDEO",
+      "row": 3,
+      "behavior": "playback",
+      "hotkey": null,
+      "schema_fields": [],
+      "status": "PASS (Client)"
+    },
+    {
+      "id": "btn-fast-hexbolt",
+      "label": "Hex Bolt",
+      "category": "Fasteners",
+      "command": "FASTENER_CREATE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "kind",
+        "unit_system",
+        "size",
+        "length_mm",
+        "thread_style",
+        "quality"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-wire-draw",
+      "label": "Wire",
+      "category": "Wiring & Electrical",
+      "command": "WIRE_CREATE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "gauge",
+        "length_mm",
+        "insulation",
+        "voltage_rating"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-elec-component",
+      "label": "Component",
+      "category": "Wiring & Electrical",
+      "command": "ELEC_COMPONENT_CREATE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "kind",
+        "length_mm",
+        "width_mm",
+        "thickness_mm"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-wire-route",
+      "label": "Route Wire",
+      "category": "Wiring & Electrical",
+      "command": "WIRE_ROUTE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "gauge",
+        "route_style",
+        "run_x_mm",
+        "run_y_mm",
+        "run_z_mm",
+        "insulation",
+        "quality"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-wire-bundle",
+      "label": "Harness Bundle",
+      "category": "Wiring & Electrical",
+      "command": "HARNESS_BUNDLE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "bundle_dia_mm",
+        "length_mm",
+        "sleeve",
+        "clamps"
+      ],
+      "status": "PASS (Server)"
+    },
+    {
+      "id": "btn-pcb-board",
+      "label": "PCB Board",
+      "category": "PCB",
+      "command": "PCB_CREATE",
+      "row": 3,
+      "behavior": "action_pane",
+      "hotkey": null,
+      "schema_fields": [
+        "kind",
+        "width_mm",
+        "height_mm",
+        "thickness_mm",
+        "soldermask"
+      ],
+      "status": "PASS (Server)"
+    }
+  ]
+}

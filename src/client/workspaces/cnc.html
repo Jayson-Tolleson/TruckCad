@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en" data-theme="night">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GeoParametric3D · CNC Simulator</title>
+  <link rel="stylesheet" href="/cad/workspaces/assets/css/workspaces.css">
+</head>
+<body class="workspace-page cnc-page">
+  <header class="workspace-header">
+    <div class="brand-lockup"><div class="brand-mark">G</div><div><strong>GeoParametric3D</strong><span>MANUFACTURING WORKSPACE</span></div></div>
+    <div class="workspace-heading"><span class="eyebrow">VIRTUAL MACHINE</span><h1>CNC Simulator</h1></div>
+    <div class="header-actions">
+      <span class="status-chip" id="machine-status" data-state="ready">Virtual machine ready</span>
+      <button class="button button-quiet" id="btn-open-linuxcnc">🐧 LinuxCNC workspace ↗</button>
+    </div>
+  </header>
+
+  <main class="cnc-layout">
+    <aside class="control-rail">
+      <section class="panel selected-part-panel" id="selected-part-card" data-present="false">
+        <div class="panel-kicker">CAD LINK</div>
+        <h2 id="selected-part-name">No CAD part selected</h2>
+        <p id="selected-part-meta">Select a part in GeoParametric3D to share its identity and bounding envelope.</p>
+        <button class="button button-secondary button-full" id="btn-stock-from-cad">Use selected part envelope</button>
+      </section>
+
+      <section class="panel">
+        <div class="panel-heading"><div><div class="panel-kicker">MACHINE SETUP</div><h2>3-axis gantry mill</h2></div><span class="micro-tag">CONFIGURABLE</span></div>
+        <div class="field-grid three-fields">
+          <label>X travel <span>mm</span><input id="machine-x" type="number" min="100" step="10" value="600"></label>
+          <label>Y travel <span>mm</span><input id="machine-y" type="number" min="100" step="10" value="400"></label>
+          <label>Z travel <span>mm</span><input id="machine-z" type="number" min="100" step="10" value="300"></label>
+        </div>
+        <div class="field-grid two-fields">
+          <label>Spindle RPM<input id="spindle-rpm" type="number" min="0" step="100" value="12000"></label>
+          <label>Spindle power <span>kW</span><input id="spindle-power" type="number" min="0.1" step="0.1" value="2.2"></label>
+        </div>
+        <div class="toggle-list">
+          <label class="toggle-row"><span><strong>Fourth-axis rotary</strong><small>Chuck and A-axis attachment</small></span><input id="fourth-axis" type="checkbox"></label>
+          <label class="toggle-row"><span><strong>Coolant system</strong><small>Visual coolant configuration</small></span><input id="coolant-enabled" type="checkbox"></label>
+          <label class="toggle-row"><span><strong>Flying chips</strong><small>Cutting particle effects</small></span><input id="chips-enabled" type="checkbox" checked></label>
+        </div>
+        <button class="button button-secondary button-full" id="btn-machine-apply">Apply machine setup</button>
+      </section>
+
+      <section class="panel">
+        <div class="panel-kicker">RAW MATERIAL</div><h2>Stock and workholding</h2>
+        <div class="field-grid three-fields">
+          <label>Length <span>mm</span><input id="stock-x" type="number" min="10" step="1" value="160"></label>
+          <label>Width <span>mm</span><input id="stock-y" type="number" min="10" step="1" value="100"></label>
+          <label>Thickness <span>mm</span><input id="stock-z" type="number" min="1" step="1" value="20"></label>
+        </div>
+        <div class="field-grid two-fields">
+          <label>Workholding<select id="workholding"><option>Machine vise</option><option>Fixture plate</option><option>Low-profile clamps</option><option>Rotary chuck</option></select></label>
+          <label>Stock material<select id="stock-material"><option>6061-T6 Aluminum</option><option>7075-T6 Aluminum</option><option>1018 Steel</option><option>Stainless 316</option><option>Brass</option><option>ABS</option><option>PLA</option><option>Wood</option></select></label>
+        </div>
+        <button class="button button-quiet button-full" id="btn-machine-reset-stock">Reset stock blank</button>
+      </section>
+
+      <section class="panel">
+        <div class="panel-kicker">TOOLING</div><h2>Spindle and cutter</h2><p class="muted">Tool table T1–T6; program Tn M6 selects the active virtual tool.</p>
+        <label class="field-label">Tool type<select id="tool-type"><option value="flat">Flat end mill</option><option value="ball">Ball nose</option><option value="vbit">V-bit / engraving</option><option value="drill">Drill</option></select></label>
+        <div class="field-grid two-fields">
+          <label>Tool number<input id="tool-number" type="number" min="1" value="1"></label>
+          <label>Diameter <span>mm</span><input id="tool-diameter" type="number" min="0.2" step="0.1" value="6"></label>
+        </div>
+        <label class="field-label">Included angle <span>degrees (V-bit / drill)</span><input id="tool-angle" type="number" min="10" max="170" value="90"></label>
+        <label class="field-label">Simulation speed <span>×</span><input id="simulation-speed" type="range" min="1" max="40" value="12"></label>
+      </section>
+    </aside>
+
+    <section class="machine-column">
+      <div class="machine-toolbar">
+        <div><span class="panel-kicker">MACHINE VIEWPORT</span><strong>Live 3D machine simulation</strong></div>
+        <div class="button-row"><button class="button button-quiet" id="btn-view-reset">Reset view</button></div>
+        <div class="legend"><span><i class="dot rapid"></i>Rapid</span><span><i class="dot cut"></i>Cutting</span><span><i class="dot stock"></i>Stock</span></div>
+      </div>
+      <div class="machine-stage"><canvas id="cnc-canvas" aria-label="Interactive virtual three-axis CNC machine simulation"></canvas><div class="stage-caption">DRAG TO ORBIT · SCROLL TO ZOOM · SIMULATION ONLY</div></div>
+      <div class="motion-console panel">
+        <div class="transport-controls">
+          <button class="button button-primary" id="btn-sim-play">▶ Start cycle</button>
+          <button class="button button-secondary" id="btn-sim-pause">Ⅱ Pause</button>
+          <button class="button button-secondary" id="btn-sim-step">Step move</button>
+          <button class="button button-quiet" id="btn-sim-reset">↺ Reset</button>
+        </div>
+        <div class="progress-wrap"><progress id="simulation-progress" max="100" value="0"></progress><span id="progress-label">0% • 0 / 0 moves</span></div>
+        <div class="telemetry-row"><span><span id="position-label">X 0.00 Y 0.00 Z 30.00 A 0.0°</span> · <strong id="active-tool-label">T1 · 6 mm Flat End Mill</strong></span><span>Removed: <strong id="removed-volume">0 mm³</strong></span></div>
+      </div>
+
+      <div class="program-console panel">
+        <div class="panel-heading"><div><div class="panel-kicker">PROGRAM INPUT</div><h2>G-code program</h2></div><div class="program-source" id="program-source">Built-in sample</div></div>
+        <textarea id="gcode-program" spellcheck="false" aria-label="G-code program editor"></textarea>
+        <div class="program-actions">
+          <div class="button-row"><label class="button button-quiet file-button">Import G-code<input id="program-file" type="file" accept=".nc,.ngc,.gcode,.tap,.cnc,.txt"></label><button class="button button-secondary" id="btn-generate-facing">Generate facing CAM</button><button class="button button-secondary" id="btn-program-analyse">Analyze</button><button class="button button-primary" id="btn-program-load">Load to machine</button></div>
+          <button class="button button-quiet" id="btn-program-download">Export .ngc</button>
+        </div>
+        <div class="program-stats"><div><span>Moves</span><strong id="program-moves">0</strong></div><div><span>Cutting moves</span><strong id="program-cuts">0</strong></div><div><span>Estimated time</span><strong id="program-time">0:00</strong></div><div><span>Program extent</span><strong id="program-bounds">—</strong></div></div>
+        <div id="program-diagnostics" class="diagnostics"><div class="diagnostic ok">Program ready.</div></div>
+      </div>
+      <section class="panel operator-events-panel">
+        <div class="panel-heading"><div><div class="panel-kicker">PROGRAM CONTROL</div><h2>Tool changes and operator checkpoints</h2></div><label class="toggle-row compact"><span><strong>Optional stops</strong><small>Honor M1 checkpoints</small></span><input id="optional-stops-enabled" type="checkbox" checked></label></div>
+        <div id="operator-event-list" class="operator-event-list"><div class="diagnostic ok">No operator events loaded.</div></div>
+        <div id="operator-checkpoint" class="operator-checkpoint" hidden>
+          <div class="panel-kicker">OPERATOR ACTION REQUIRED</div><h3 id="operator-checkpoint-title">Checkpoint</h3>
+          <p id="operator-checkpoint-detail"></p>
+          <ol id="operator-checkpoint-instructions"></ol>
+          <button class="button button-primary" id="btn-operator-acknowledge">Acknowledge and resume virtual cycle</button>
+        </div>
+      </section>
+      <section class="panel serial-panel">
+        <div class="panel-heading"><div><div class="panel-kicker">PHYSICAL MACHINE TELEMETRY</div><h2>USB / serial monitor</h2></div><span class="micro-tag">READ-ONLY</span></div>
+        <p class="muted">Browser Web Serial where supported. This monitor sends only the GRBL real-time status query (?) and does not stream G-code or command motion.</p>
+        <div class="field-grid two-fields">
+          <label>Baud rate<select id="serial-baud"><option>115200</option><option>250000</option><option>57600</option><option>38400</option><option>19200</option><option>9600</option></select></label>
+          <label class="toggle-row compact"><span><strong>Mirror telemetry</strong><small>Display reported position on virtual machine</small></span><input id="serial-mirror" type="checkbox"></label>
+        </div>
+        <div class="button-row"><button class="button button-secondary" id="btn-serial-connect">Connect USB / serial</button><button class="button button-quiet" id="btn-serial-disconnect">Disconnect</button></div>
+        <div class="serial-status-grid">
+          <div><span>Connection</span><strong id="serial-connection-status">Not connected</strong></div>
+          <div><span>Controller state</span><strong id="serial-state">—</strong></div>
+          <div><span>Position (work coordinates when reported)</span><strong id="serial-position">—</strong></div>
+          <div><span>Feed / spindle</span><strong><span id="serial-feed">—</span> mm/min · <span id="serial-rpm">—</span> RPM</strong></div>
+        </div>
+      </section>
+      <section class="panel hobbing-panel">
+        <div class="panel-heading"><div><div class="panel-kicker">FOURTH-AXIS / SYNCHRONIZED ROTARY</div><h2>Gear hobbing ratio</h2></div><span class="micro-tag">KINEMATICS ONLY</span></div>
+        <div class="field-grid three-fields">
+          <label>Gear teeth<input id="hob-teeth" type="number" min="6" max="1000" value="40"></label>
+          <label>Hob starts<input id="hob-starts" type="number" min="1" max="12" value="1"></label>
+          <label>Hob RPM<input id="hob-rpm" type="number" min="1" max="30000" value="1000"></label>
+        </div>
+        <label class="field-label">Workpiece rotary direction<select id="hob-direction"><option value="">Choose direction explicitly</option><option value="same">Same direction</option><option value="opposite">Opposite direction</option></select></label>
+        <button class="button button-secondary" id="btn-hob-calculate">Calculate synchronization ratio</button>
+        <p id="hob-result" class="hob-result">No synchronization ratio calculated.</p>
+        <div id="hob-warnings" class="diagnostics"></div>
+      </section>
+      <p class="fidelity-note"><strong>Stock simulation:</strong> the first machining model uses a 2.5D height-field stock-removal approximation for three-axis top-facing cuts. It preserves the CAD part and never modifies the source geometry. Full arbitrary 3D voxel/B-rep cutting, fixtures, turning and kinematic verification are staged extensions.</p>
+    </section>
+  </main>
+  <script type="module" src="/cad/workspaces/assets/js/cnc-workspace.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "symbols": [
+    {"id":"ground","label":"Ground / reference","pins":["GND"],"domain":"general"},
+    {"id":"dc_source","label":"DC voltage source","pins":["+","-"],"domain":"dc"},
+    {"id":"ac_source","label":"AC voltage source","pins":["L","N"],"domain":"ac"},
+    {"id":"three_phase_source","label":"Three-phase source","pins":["L1","L2","L3","N","PE"],"domain":"ac"},
+    {"id":"resistor","label":"Resistor","pins":["1","2"],"domain":"general"},
+    {"id":"capacitor","label":"Capacitor","pins":["1","2"],"domain":"general"},
+    {"id":"inductor","label":"Inductor","pins":["1","2"],"domain":"general"},
+    {"id":"diode","label":"Diode","pins":["A","K"],"domain":"general"},
+    {"id":"fuse","label":"Fuse","pins":["IN","OUT"],"domain":"protection"},
+    {"id":"breaker","label":"Circuit breaker","pins":["IN","OUT"],"domain":"protection"},
+    {"id":"relay_spst","label":"SPST relay","pins":["85","86","30","87"],"domain":"automotive"},
+    {"id":"contactor","label":"Contactor","pins":["COIL+","COIL-","LINE","LOAD"],"domain":"industrial_ev"},
+    {"id":"transformer","label":"Transformer","pins":["PRI1","PRI2","SEC1","SEC2"],"domain":"ac"},
+    {"id":"motor_3ph","label":"Three-phase motor","pins":["U","V","W","PE"],"domain":"industrial"},
+    {"id":"prismatic_cell","label":"Prismatic battery cell","pins":["CELL+","CELL-","TEMP"],"domain":"ev"},
+    {"id":"bms","label":"Battery management system","pins":["CELL_TAPS","PACK+","PACK-","CAN_H","CAN_L","HVIL"],"domain":"ev"},
+    {"id":"inverter","label":"DC/AC inverter","pins":["DC+","DC-","AC_L1","AC_L2","AC_L3","PE"],"domain":"power_electronics"},
+    {"id":"pv_module","label":"PV module","pins":["PV+","PV-"],"domain":"renewable"}
+  ]
+}

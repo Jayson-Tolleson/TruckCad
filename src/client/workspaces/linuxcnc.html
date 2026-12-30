@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" data-theme="night">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GeoParametric3D · LinuxCNC Workspace</title>
+  <link rel="stylesheet" href="/cad/workspaces/assets/css/workspaces.css">
+</head>
+<body class="workspace-page linuxcnc-page">
+  <header class="workspace-header">
+    <div class="brand-lockup"><div class="brand-mark">G</div><div><strong>GeoParametric3D</strong><span>MANUFACTURING WORKSPACE</span></div></div>
+    <div class="workspace-heading"><span class="eyebrow">CONTROLLER PROGRAMMING</span><h1>LinuxCNC Workspace</h1></div>
+    <div class="header-actions"><span class="status-chip" id="program-validation" data-state="success">Offline program inspection</span><button class="button button-primary" id="btn-linuxcnc-open-cnc">🏭 Open CNC simulator ↗</button></div>
+  </header>
+
+  <main class="linuxcnc-layout">
+    <section class="editor-column">
+      <div class="panel editor-panel">
+        <div class="panel-heading"><div><div class="panel-kicker">PROGRAM EDITOR</div><h2>G-code / NC program</h2><p class="muted" id="linuxcnc-filename">Built-in sample</p></div><div class="button-row"><input id="linuxcnc-file" type="file" accept=".ngc,.nc,.gcode,.tap,.cnc,.txt" hidden><button class="button button-secondary" id="btn-linuxcnc-load">Open file</button><button class="button button-quiet" id="btn-linuxcnc-use-sample">Reset sample</button></div></div>
+        <textarea id="linuxcnc-code" spellcheck="false" aria-label="LinuxCNC G-code editor"></textarea>
+        <div class="editor-footer"><span>Modal G-code inspection · mm / inch · absolute / incremental · XY arcs · A-axis words</span><div class="button-row"><button class="button button-secondary" id="btn-linuxcnc-analyse">Analyze program</button><button class="button button-primary" id="btn-linuxcnc-send-cnc">Send to CNC simulator ↗</button></div></div>
+      </div>
+      <div class="panel post-panel">
+        <div class="panel-heading"><div><div class="panel-kicker">POST PROCESSOR</div><h2>Controller output</h2></div><span class="micro-tag">EXPORT ONLY</span></div>
+        <div class="post-grid">
+          <label>Post profile<select id="post-profile"><option value="linuxcnc">LinuxCNC</option><option value="grbl">GRBL</option></select></label>
+          <label class="toggle-row compact"><span><strong>GRBL rotary firmware</strong><small>Explicitly allow A-axis words in warning check</small></span><input id="grbl-rotary-enabled" type="checkbox"></label>
+        </div>
+        <div id="post-warnings" class="diagnostics"></div>
+        <div class="button-row"><button class="button button-primary" id="btn-linuxcnc-download">Post-process &amp; download</button></div>
+      </div>
+      <p class="fidelity-note"><strong>Hardware boundary:</strong> this workspace parses, checks, edits and exports controller programs. It does not connect to LinuxCNC, GRBL hardware, an Ethernet motion controller or machine I/O. Physical operation requires a separately engineered and safety-validated control interface.</p>
+    </section>
+
+    <aside class="analysis-column">
+      <section class="panel selected-part-panel">
+        <div class="panel-kicker">LIVE CAD SESSION</div><h2 id="cad-part-name">No CAD selection received</h2><p id="cad-part-meta">Select a part in the CAD tab. The bridge shares its identity and bounding box.</p>
+      </section>
+      <section class="panel">
+        <div class="panel-kicker">MACHINE LIMITS</div><h2>Configured travel envelope</h2>
+        <div class="field-grid three-fields">
+          <label>X travel <span>mm</span><input id="limit-x" type="number" min="100" step="10" value="600"></label>
+          <label>Y travel <span>mm</span><input id="limit-y" type="number" min="100" step="10" value="400"></label>
+          <label>Z travel <span>mm</span><input id="limit-z" type="number" min="100" step="10" value="300"></label>
+        </div>
+        <p class="muted small" id="machine-sync-status">Default LinuxCNC workspace limits; open CNC simulator to sync its machine setup.</p>
+      </section>
+      <section class="panel">
+        <div class="panel-kicker">PROGRAM SUMMARY</div><h2>Interpreter result</h2>
+        <div class="summary-grid"><div><span>Moves</span><strong id="stat-moves">0</strong></div><div><span>Cutting moves</span><strong id="stat-cuts">0</strong></div><div><span>Est. time</span><strong id="stat-time">0:00</strong></div><div><span>Active tool</span><strong id="stat-tool">1</strong></div></div>
+        <div class="extent-box"><span>Toolpath extent</span><strong id="stat-extents">—</strong></div>
+        <div id="linuxcnc-diagnostics" class="diagnostics"><div class="diagnostic ok">Ready to inspect.</div></div>
+      </section>
+      <section class="panel learning-panel">
+        <div class="panel-kicker">SUPPORTED INSPECTION</div><h2>Program coverage</h2>
+        <ul><li>G0 / G1 linear motion</li><li>G2 / G3 XY-plane arcs (I/J or R)</li><li>G20 / G21 units and G90 / G91 modes</li><li>Tool changes, spindle and coolant M-codes</li><li>Machine travel, extents and time estimate</li><li>A-axis words for rotary simulation review</li></ul>
+        <p class="muted small">Canned drilling cycles and other advanced controller-specific macros are flagged rather than guessed.</p>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="/cad/workspaces/assets/js/linuxcnc-workspace.js"></script>
+</body>
+</html>

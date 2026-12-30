@@ -1,0 +1,4 @@
+Original source archive: GeoParametric3D-clean.zip
+SHA-256: b5763589d45a6834d2ffd550fe68e51d89037a2ef8860b1fd5f4fde8817687d8
+
+This GUI-unification copy was created from that archive. The original archive was left unchanged.
