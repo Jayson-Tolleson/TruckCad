@@ -1,0 +1,41 @@
+GeoParametric3D + TruckCAD — complete CNC engineering snapshot
+
+Archive layout:
+- Root-relative unified application source. Extract into ~/GeoParametric3D.
+- Includes the CNC feature branch changes and manufacturing intelligence documents.
+- Does not contain .git history, .venv, instance runtime data, secrets, logs or user-generated files.
+- This is a development snapshot, not a production-qualified CNC release.
+
+Before extracting:
+  cd ~
+  test -d "$HOME/GeoParametric3D"
+  stamp="$(date +%Y%m%d_%H%M%S)"
+  tar -czf "$HOME/GeoParametric3D_pre_CNC_snapshot_${stamp}.tar.gz" \
+    --exclude='./.venv' --exclude='./instance' --exclude='./backups' \
+    --exclude='./.git' --exclude='*/__pycache__' --exclude='*.pyc' \
+    -C "$HOME/GeoParametric3D" .
+
+Extract:
+  unzip -o "$HOME/GeoParametric3D_TruckCAD_CNC_Intel.zip" -d "$HOME/GeoParametric3D"
+
+Then verify the files without immediately restarting the service:
+  cd "$HOME/GeoParametric3D"
+  bash -n scripts/install.sh
+  python3 scripts/verify_distribution.py
+  GP3D_WEB_PYTHON="$HOME/Jay/bin/python" bash scripts/check_runtime.sh
+  bash scripts/check_cad_worker.sh
+  "$HOME/GeoParametric3D/.venv/bin/python" -m unittest discover -s tests -v
+  node --check src/client/workspaces/assets/js/cnc-workspace.js
+  node --check src/client/workspaces/assets/js/cnc-simulator.js
+  node --check src/client/workspaces/assets/js/program-control.js
+  node --check src/client/workspaces/assets/js/webserial-monitor.js
+  node --check src/client/workspaces/assets/js/gear-hobbing.js
+
+Deployment note:
+- These commands validate packaged source and runtime dependencies. They do not prove browser behavior or CNC manufacturing correctness.
+- Do not change Nginx or the existing systemd unit for this package.
+- Restart the live service only after the backup exists, checks pass, and the deployment change is intentionally approved:
+    sudo systemctl restart geoparametric3d.service
+- Keep the pre-extraction backup until the deployed application has been inspected and critical CAD workflows have been exercised.
+- The CNC browser Web Serial feature may report unsupported in Firefox. A local Machine Bridge remains future work.
+- Do not connect a physical machine for motion execution with this software version.
