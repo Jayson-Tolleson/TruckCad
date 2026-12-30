@@ -1,0 +1,28 @@
+{
+  "product": "GeoParametric3D + TruckCAD",
+  "package_type": "complete-root-relative-development-snapshot",
+  "source_repository": "https://github.com/Jayson-Tolleson/TruckCad",
+  "source_branch": "feat/cnc-program-events-webserial-hobbing",
+  "base_branch": "main",
+  "base_commit": "b64d967d9b6cda93eea7cc608311d0a83ab1289b",
+  "branch_head_before_handoff_docs": "b09b37bb258167667d40b5743e3aee7beea5ee9f",
+  "pull_request": "https://github.com/Jayson-Tolleson/TruckCad/pull/1",
+  "extraction_target": "$HOME/GeoParametric3D",
+  "archive_layout": "repository root at archive root; no enclosing directory",
+  "includes": [
+    "complete tracked repository tree",
+    "CNC development branch changes",
+    "manufacturing engineering handoff",
+    "deployment and verification instructions"
+  ],
+  "excludes": [
+    ".git history",
+    "virtual environments",
+    "instance runtime data",
+    "user-generated data not tracked in Git",
+    "secrets and environment files not tracked in Git"
+  ],
+  "status": "development snapshot; not merged; no live VM deployment or browser/controller validation claimed",
+  "manufacturing_quality": "not production qualified",
+  "physical_machine_motion_enabled": false
+}
